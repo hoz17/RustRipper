@@ -21,6 +21,10 @@ RustRipper opens Unity games, shows their files in the app, and exports them to 
 - IL2CPP games for other processors than ARM64 only get declarations without method bodies.
 - The app is only tested on Windows.
 
+## Download
+
+The [releases](https://github.com/hoz17/RustRipper/releases) contain a zip file for Windows x64. Unpack it and start `RustRipper.exe`. The program is not signed, so Windows may show a warning at the first start.
+
 ## Build
 
 Tested with Rust 1.100. No C compiler is needed.
@@ -36,6 +40,8 @@ rustripper-cli list <game>
 rustripper-cli show <game> --file <path>
 rustripper-cli export <game> --output <folder> [--only <text>]
 ```
+
+`python tools/package.py` builds the zip file of a release. A release is named `RustRipper-<version>` and its tag is the version in `Cargo.toml`.
 
 ## License
 

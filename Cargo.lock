@@ -2040,7 +2040,7 @@ dependencies = [
 
 [[package]]
 name = "ripper-code"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "rayon",
  "ripper-core",
@@ -2049,7 +2049,7 @@ dependencies = [
 
 [[package]]
 name = "ripper-core"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "flate2",
  "glam",
@@ -2063,7 +2063,7 @@ dependencies = [
 
 [[package]]
 name = "ripper-io"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "brotli",
  "bytes",
@@ -2135,7 +2135,7 @@ dependencies = [
 
 [[package]]
 name = "rustripper"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "eframe",
  "glam",
