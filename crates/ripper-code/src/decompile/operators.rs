@@ -19,10 +19,78 @@ const FLOAT: Type = Type::Primitive(Primitive::F32);
 
 pub fn restore_operators(context: &Context, block: &mut Block) {
     transform_block(block, &mut |value| {
+        restore_numbers(context, value);
         if let Some(better) = whole_vector(context, value).or_else(|| length(context, value)) {
             *value = better;
         }
     });
+}
+
+/// The number of bits of an integer
+fn bits(of: &Type) -> Option<u32> {
+    let Type::Primitive(of) = of else { return None };
+    Some(match of {
+        Primitive::I8 | Primitive::U8 => 8,
+        Primitive::I16 | Primitive::U16 => 16,
+        Primitive::I32 | Primitive::U32 => 32,
+        Primitive::I64 | Primitive::U64 => 64,
+        _ => return None,
+    })
+}
+
+/// Small changes of calculations with integers. Compilers use shifts for products.
+fn restore_numbers(context: &Context, value: &mut Expr) {
+    match value {
+        // `(int)(ulong)x` for a number with 32 bits
+        Expr::Cast(to, inner) if bits(to) == Some(32) => {
+            if let Expr::Cast(wide, small) = &mut **inner
+                && bits(wide) == Some(64)
+                && bits(&context.type_of(small)).is_some_and(|b| b <= 32)
+            {
+                let small = std::mem::replace(&mut **small, Expr::NULL);
+                if context.type_of(&small) == *to {
+                    *value = small;
+                } else {
+                    **inner = small;
+                }
+            }
+        }
+        Expr::Binary(op @ BinaryOp::ShiftLeft, a, by) => {
+            let is_number = bits(&context.type_of(a)).is_some_and(|b| b >= 32) && a.as_int().is_none();
+            if let Some(count @ 1..=6) = by.as_int().filter(|_| is_number) {
+                *op = BinaryOp::Multiply;
+                **by = Expr::int(1 << count);
+            }
+        }
+        // Next to other calculations with bits it was a shift.
+        Expr::Binary(BinaryOp::Or | BinaryOp::And | BinaryOp::Xor, a, b) => {
+            for side in [a, b] {
+                if let Expr::Binary(op @ BinaryOp::Multiply, _, by) = &mut **side
+                    && let Expr::Constant(Constant::I32(factor)) = &mut **by
+                    && matches!(*factor, 2 | 4 | 8 | 16 | 32 | 64)
+                {
+                    *op = BinaryOp::ShiftLeft;
+                    *factor = factor.trailing_zeros().cast_signed();
+                }
+            }
+        }
+        // `a - x + (x << 5)` is `a + x * 31`.
+        Expr::Binary(BinaryOp::Add, a, b) => {
+            if let Expr::Binary(BinaryOp::Subtract, first, x) = &mut **a
+                && let Expr::Binary(BinaryOp::Multiply, y, by) = &**b
+                && let Expr::Constant(Constant::I32(factor @ 2..)) = **by
+                && matches!(**x, Expr::Variable(_))
+                && x == y
+                && context.type_of(x) == Type::Primitive(Primitive::I32)
+            {
+                let first = std::mem::replace(&mut **first, Expr::NULL);
+                let x = std::mem::replace(&mut **x, Expr::NULL);
+                let product = Expr::Binary(BinaryOp::Multiply, Box::new(x), Box::new(Expr::int(factor - 1)));
+                *value = Expr::Binary(BinaryOp::Add, Box::new(first), Box::new(product));
+            }
+        }
+        _ => {}
+    }
 }
 
 /// The names of the parts of a type, and whether it is a vector for calculations with all operators

@@ -172,6 +172,8 @@ pub struct Lifter<'a, 'c> {
     /// Blocks which are easier to read if they have only one start
     pub mixed: BTreeSet<u64>,
     pub definitions: HashMap<VarId, Expr>,
+    /// Those of the round before. Loops use values which are only calculated behind the current place.
+    pub last_definitions: HashMap<VarId, Expr>,
     joins: BTreeMap<(usize, Location), Join>,
     /// The variables of a block for the same values
     shared: HashMap<usize, Vec<(Vec<Expr>, VarId)>>,
@@ -196,8 +198,8 @@ pub struct Lifter<'a, 'c> {
     pub begins: HashMap<usize, usize>,
     /// The registers where the code of another function was put into the method, by the context and the address
     frames: HashMap<(usize, u64), Vec<Value>>,
-    /// Whether the meaning of a variable was changed since the blocks were run
-    has_distances: bool,
+    /// The joins whose variables count elements instead of bytes since the blocks were run
+    new_walks: BTreeSet<(usize, Location)>,
 }
 
 /// The result for a method, which the decompiler works on like on the code of .NET.
@@ -288,6 +290,7 @@ fn lift_code<'a>(
         is_float: false,
         mixed: BTreeSet::new(),
         definitions: HashMap::new(),
+        last_definitions: HashMap::new(),
         joins: BTreeMap::new(),
         shared: HashMap::new(),
         seen_sources: HashMap::new(),
@@ -304,7 +307,7 @@ fn lift_code<'a>(
         exceptions: HashMap::new(),
         begins: HashMap::new(),
         frames: HashMap::new(),
-        has_distances: false,
+        new_walks: BTreeSet::new(),
     };
     let mut result = lifter.run();
     *unnamed = std::mem::take(&mut lifter.unnamed);
@@ -323,11 +326,24 @@ fn lift_code<'a>(
     Ok((result?, failed))
 }
 
+/// The nodes which can be reached, also through exceptions
+fn with_handlers(graph: &Graph, codes: &[NodeCode]) -> Vec<bool> {
+    let mut result = vec![false; graph.nodes.len()];
+    let mut open = vec![0];
+    while let Some(node) = open.pop() {
+        if !std::mem::replace(&mut result[node], true) {
+            open.extend(graph.nodes[node].end.targets());
+            open.extend(codes[node].pad.map(|p| p.0));
+        }
+    }
+    result
+}
+
 impl<'a> Lifter<'a, '_> {
     fn run(&mut self) -> Lift<Lifted> {
         let start = self.enter_method()?;
         for _ in 0..MAX_ROUNDS {
-            self.definitions.clear();
+            self.last_definitions = std::mem::take(&mut self.definitions);
             self.gaps.clear();
             self.mixed.clear();
             self.begins.clear();
@@ -792,9 +808,9 @@ impl<'a> Lifter<'a, '_> {
             if let Some(join) = self.joins.get_mut(&key) {
                 join.variable = new;
                 join.form = Form::Walk(walk.clone());
+                self.new_walks.insert(key);
             }
         }
-        self.has_distances = true;
     }
 
     /// The expressions of several values, if a variable can have all of them
@@ -941,7 +957,8 @@ impl<'a> Lifter<'a, '_> {
 
     /// Looks at the ends of loops. Returns whether something was not known when the blocks were run.
     fn check(&mut self, start: &State, entries: &[Option<State>], finished: &[Option<Finished>]) -> bool {
-        let mut has_changed = std::mem::take(&mut self.has_distances);
+        let new_walks = std::mem::take(&mut self.new_walks);
+        let mut has_changed = !new_walks.is_empty();
         self.seen_sources.clear();
         for (block, entry) in entries.iter().enumerate() {
             let before = self.before(block, start, finished);
@@ -953,6 +970,8 @@ impl<'a> Lifter<'a, '_> {
                 let key = (block, item.location);
                 match self.joins.get(&key) {
                     Some(join) if join.form == Form::Unknown => {}
+                    // The values of this round are still those of the counter for bytes.
+                    Some(_) if new_walks.contains(&key) => {}
                     Some(_) => has_changed |= self.check_join(key, &item),
                     None if item.values.iter().all(|v| *v == item.values[0]) => {}
                     None => {
@@ -1338,7 +1357,8 @@ impl<'a> Lifter<'a, '_> {
         }
         if !self.flow.handlers.is_empty() {
             super::cleanup::use_this(self.context, &mut graph);
-            super::cleanup::remove_unused(self.context, &mut graph);
+            let is_reachable = with_handlers(&graph, &codes);
+            super::cleanup::remove_unused_in(self.context, &mut graph, &is_reachable);
             let handlers = (0..self.flow.handlers.len()).map(|h| HandlerStart {
                 home: self.flow.handlers[h].home,
                 pads: self

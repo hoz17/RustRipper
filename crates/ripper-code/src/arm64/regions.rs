@@ -133,6 +133,17 @@ fn try_handlers(context: &mut Context, graph: &mut Graph, codes: Vec<NodeCode>, 
     Ok(())
 }
 
+/// Whether a value stays the same until the handler begins. The fields are those of state machines.
+fn is_steady(value: &Expr) -> bool {
+    match value {
+        Expr::Variable(_) | Expr::Constant(_) | Expr::Default(_) => true,
+        Expr::Field(Some(object), field) => **object == Expr::This && matches!(&*field.name, "<>1__state" | "<>4__this"),
+        Expr::Cast(Type::Primitive(_), inner) => is_steady(inner),
+        Expr::Binary(BinaryOp::Add | BinaryOp::Subtract, a, b) => is_steady(a) && is_steady(b),
+        _ => false,
+    }
+}
+
 /// Removes nodes which cannot be reached.
 fn compact(graph: &mut Graph) {
     let is_reachable = graph.is_reachable();
@@ -252,7 +263,17 @@ impl Regions<'_, '_> {
                 for statement in &self.nodes[node].statements {
                     let value = match variable_assignment(statement) {
                         Some((variable, Expr::Variable(from))) => (variable, values.get(from).cloned().unwrap_or(Expr::Variable(*from))),
-                        Some((variable, value @ Expr::Constant(_))) => (variable, value.clone()),
+                        Some((variable, value)) if is_steady(value) => {
+                            let mut value = value.clone();
+                            value.transform(&mut |part| {
+                                if let Expr::Variable(from) = part
+                                    && let Some(known) = values.get(from)
+                                {
+                                    *part = known.clone();
+                                }
+                            });
+                            (variable, value)
+                        }
                         _ => return Err(OTHER),
                     };
                     values.insert(value.0, value.1);
@@ -276,7 +297,7 @@ impl Regions<'_, '_> {
             let is_read = |e: &Expr| crate::decompile::stack::uses_variable(e, variable);
             let (mut is_used, mut is_changed) = (false, false);
             let all: Vec<Option<&Expr>> = ways.iter().map(|w| w.1.get(&variable)).collect();
-            let is_source = |v: VarId| all.iter().any(|e| matches!(e, Some(Expr::Variable(from)) if *from == v));
+            let is_source = |v: VarId| all.iter().any(|e| e.is_some_and(|e| crate::decompile::stack::uses_variable(e, v)));
             for (index, node) in self.nodes.iter().enumerate().filter(|(n, _)| !inside.contains(n)) {
                 for statement in &node.statements {
                     statement.expressions(&mut |e| is_used |= is_read(e));
@@ -285,8 +306,11 @@ impl Regions<'_, '_> {
                 }
                 is_used |= node.end.expression().is_some_and(is_read);
             }
+            // Methods can change structures.
+            let is_structure = matches!(all[0], Some(Expr::Default(_)));
             match all[0] {
                 _ if !is_used => {}
+                _ if is_structure => different.push(variable),
                 Some(value) if !is_changed && all.iter().all(|e| *e == Some(value)) => {
                     same.insert(variable, value.clone());
                 }
@@ -299,7 +323,7 @@ impl Regions<'_, '_> {
         // Different values are already given to the variable before the exception.
         for (pad, values) in &ways {
             let copies: Vec<(VarId, Expr)> = different.iter().filter_map(|v| values.get(v).map(|e| (*v, e.clone()))).collect();
-            if copies.iter().any(|(v, _)| copies.iter().any(|(other, e)| other != v && *e == Expr::Variable(*v))) {
+            if copies.iter().any(|(v, _)| copies.iter().any(|(other, e)| other != v && crate::decompile::stack::uses_variable(e, *v))) {
                 return Err("variables which get each other's value");
             }
             let places: Vec<NodeId> = self.codes.iter().filter_map(|c| c.pad.filter(|p| p.0 == *pad)).map(|p| p.1).collect();

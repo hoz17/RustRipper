@@ -4,6 +4,7 @@ pub mod blocks;
 mod calls;
 pub(crate) mod cleanup;
 pub mod decoder;
+mod division;
 mod execute;
 pub mod helpers;
 pub mod layout;

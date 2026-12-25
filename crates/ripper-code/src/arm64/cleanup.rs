@@ -130,11 +130,16 @@ pub fn is_removable(context: &Context, value: &Expr) -> bool {
 
 /// Removes assignments to variables which nothing with an effect needs.
 pub fn remove_unused(context: &Context, graph: &mut Graph) {
-    let count = context.variables.len();
     let is_reachable = graph.is_reachable();
+    remove_unused_in(context, graph, &is_reachable);
+}
+
+/// The same with the nodes that count. Handlers cannot be reached before the `try` statements are added.
+pub fn remove_unused_in(context: &Context, graph: &mut Graph, is_reachable: &[bool]) {
+    let count = context.variables.len();
     let mut sources: HashMap<VarId, Vec<VarId>> = HashMap::new();
     let mut open: Vec<VarId> = Vec::new();
-    for (node, _) in graph.nodes.iter().zip(is_reachable).filter(|(_, r)| *r) {
+    for (node, _) in graph.nodes.iter().zip(is_reachable).filter(|(_, r)| **r) {
         for statement in &node.statements {
             match variable_assignment(statement) {
                 Some((variable, value)) => {

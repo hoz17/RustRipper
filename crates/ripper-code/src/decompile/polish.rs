@@ -345,16 +345,26 @@ impl Polisher<'_, '_> {
             _ => false,
         };
         let is_loop = |s: &Stmt| matches!(s, Stmt::While(condition, _) if is_use(condition, "MoveNext"));
+        let mut before = Vec::new();
         // The loop is in a `try` statement if the enumerator has to be closed.
         let (body, rest) = match list.get(index + 1) {
             Some(statement @ Stmt::While(_, body)) if is_loop(statement) => (body, None),
             Some(Stmt::Try(block, catches, Some(finally))) if catches.is_empty() && is_disposal(finally, enumerator) => {
-                let Some((first, rest)) = block.split_first() else { return false };
-                let Stmt::While(_, body) = first else { return false };
+                let is_simple = |s: &&Stmt| {
+                    variable_assignment(s).is_some_and(|(_, value)| match value {
+                        Expr::Constant(_) | Expr::Default(_) => true,
+                        Expr::Variable(from) => *from != enumerator,
+                        _ => false,
+                    })
+                };
+                // Variables for the loop can get their first values after the enumerator.
+                let count = block.iter().take_while(is_simple).count();
+                let Some(first @ Stmt::While(_, body)) = block.get(count) else { return false };
                 if !is_loop(first) {
                     return false;
                 }
-                (body, Some(rest.to_vec()))
+                before = block[..count].to_vec();
+                (body, Some(block[count + 1..].to_vec()))
             }
             _ => return false,
         };
@@ -441,6 +451,7 @@ impl Polisher<'_, '_> {
         self.totals.resize(self.context.variables.len(), 2);
         list[index] = Stmt::Foreach(variable, collection, body);
         list.splice(index + 1..=index + 1, rest.unwrap_or_default());
+        list.splice(index..index, before);
         true
     }
 
@@ -535,6 +546,7 @@ impl Polisher<'_, '_> {
         if let Some(Stmt::Try(body, catches, Some(finally))) = next
             && catches.is_empty()
             && is_disposal(finally, variable)
+            && is_disposable(self.context, finally, variable)
             && !self.is_changed(body, variable)
             && !self.context.is_parameter(variable)
             && self.total(variable) == 1 + count_in(body, variable) + count_in(finally, variable)
@@ -556,6 +568,15 @@ fn is_part_of(target: &Expr, variable: VarId, context: &Context) -> bool {
         Expr::Field(Some(inner), _) => context.code.is_value_type(&context.type_of(inner)) && is_part_of(inner, variable, context),
         _ => false,
     }
+}
+
+/// Whether the type of a variable has the method which closes it. Others are only tested for it.
+fn is_disposable(context: &Context, finally: &[Stmt], variable: VarId) -> bool {
+    let of = context.variable_type(variable);
+    any_expression(finally, &mut |part| {
+        matches!(part, Expr::Call(Some(_), method, _)
+            if method.name.ends_with("Dispose") && super::rules::derives(context, &of, &method.owner))
+    })
 }
 
 /// Whether a block only closes an object

@@ -208,15 +208,58 @@ fn compared_number(end: &End, way: usize) -> Option<i64> {
     number.as_int().filter(|_| is_equal && matches!(**variable, Expr::Variable(_)))
 }
 
+/// The numbers which variables get in the protected part or another handler of each `try` statement.
+/// A handler can begin with each of them, because an exception can come from anywhere.
+fn numbers_in_handlers(graph: &Graph, tested: &HashSet<VarId>) -> HashMap<NodeId, Known> {
+    let mut result = HashMap::new();
+    let is_reachable = graph.is_reachable();
+    let used = || graph.nodes.iter().enumerate().filter(|(index, _)| is_reachable[*index]);
+    for (index, node) in used() {
+        let End::Try(body, handlers) = &node.end else { continue };
+        let scopes: Vec<usize> = std::iter::once(*body).chain(handlers.iter().map(|h| h.start)).map(|n| graph.nodes[n].scope).collect();
+        let mut known: Known = tested.iter().map(|v| (*v, Some(BTreeSet::new()))).collect();
+        for (_, node) in used().filter(|(_, n)| scopes.iter().any(|&s| graph.is_within(n.scope, s))) {
+            for statement in &node.statements {
+                let mut is_unknown = false;
+                statement.expressions(&mut |value| {
+                    value.visit(&mut |part| is_unknown |= matches!(part, Expr::Unknown(..)));
+                });
+                if is_unknown {
+                    known.values_mut().for_each(|numbers| *numbers = None);
+                }
+                if let Some((variable, value)) = variable_assignment(statement)
+                    && let Some(numbers) = known.get_mut(&variable)
+                {
+                    add(numbers, value.as_int().map(|number| BTreeSet::from([number])));
+                }
+            }
+        }
+        result.insert(index, known);
+    }
+    result
+}
+
 /// The numbers at the start of all nodes which can be reached
 fn find_numbers(graph: &Graph, tested: &HashSet<VarId>) -> Vec<Option<Known>> {
     let mut result: Vec<Option<Known>> = vec![None; graph.nodes.len()];
-    result[0] = Some(tested.iter().map(|v| (*v, None)).collect());
+    // Nothing reads a variable before it gets its first number.
+    result[0] = Some(tested.iter().map(|v| (*v, Some(BTreeSet::new()))).collect());
     let mut open = vec![0];
+    let in_handlers = numbers_in_handlers(graph, tested);
     while let Some(index) = open.pop() {
         let node = &graph.nodes[index];
         let Some(known) = result[index].clone() else { continue };
-        let ways = on_ways(node, &after_statements(node, known));
+        let known = after_statements(node, known);
+        let mut ways = on_ways(node, &known);
+        if let Some(changed) = in_handlers.get(&index) {
+            for way in ways.iter_mut().skip(1) {
+                let mut start = known.clone();
+                for (variable, numbers) in &mut start {
+                    add(numbers, changed.get(variable).cloned().flatten());
+                }
+                *way = Some(start);
+            }
+        }
         for (target, new) in node.end.targets().into_iter().zip(ways) {
             let Some(new) = new else { continue };
             let is_changed = match &mut result[target] {

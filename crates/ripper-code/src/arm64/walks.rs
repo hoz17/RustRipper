@@ -33,6 +33,14 @@ impl Walk {
     }
 }
 
+/// Distances are never so large that a conversion changes them.
+fn without_casts(mut value: &Expr) -> &Expr {
+    while let Expr::Cast(Type::Primitive(_), inner) = value {
+        value = inner;
+    }
+    value
+}
+
 /// Whether a value is a number which is written as a distance with an index
 pub fn is_distance(value: &Value) -> bool {
     matches!(value, Value::Address(address) if address.base == Value::ZERO)
@@ -117,15 +125,17 @@ impl Lifter<'_, '_> {
             for _ in 0..4 {
                 current = match current {
                     Expr::Cast(Type::Primitive(_), inner) => inner,
-                    Expr::Variable(other) if *other != variable => match self.definitions.get(other) {
-                        Some(known) => known,
-                        None => break,
-                    },
+                    Expr::Variable(other) if *other != variable => {
+                        match self.definitions.get(other).or_else(|| self.last_definitions.get(other)) {
+                            Some(known) => known,
+                            None => break,
+                        }
+                    }
                     _ => break,
                 };
             }
             match current {
-                Expr::Binary(BinaryOp::Add | BinaryOp::Subtract, a, b) if **a == own => step = divisor(step, b.as_int()?),
+                Expr::Binary(BinaryOp::Add | BinaryOp::Subtract, a, b) if *without_casts(a) == own => step = divisor(step, b.as_int()?),
                 current if *current == own => {}
                 current => {
                     let (_, offset, index) = match current.as_int() {
