@@ -3,7 +3,7 @@
 use ripper_io::{Error, Result};
 
 use super::tokens::Token;
-use super::{Meaning, Reader, unsupported};
+use super::{Meaning, Reader, metal, unsupported};
 use crate::ir::*;
 use crate::vulkan::split_index;
 
@@ -182,6 +182,11 @@ impl Reader {
                 is_flat = false;
             } else if self.eat(".") {
                 let name = self.name()?;
+                if matches!(value.ty, Type::Texture(_)) && self.is_next("(") {
+                    value = self.metal_method(value, &name, is_flat)?;
+                    is_flat = false;
+                    continue;
+                }
                 if let Type::Struct(id) = value.ty {
                     let shown = name.strip_prefix(super::UNUSED).unwrap_or(&name);
                     let shown = super::matrix_name(shown).map_or(shown, |m| m.2);
@@ -229,6 +234,8 @@ impl Reader {
                 self.expect(")")?;
                 value
             }
+            Token::Name(name) if self.is_metal && self.metal.has_block(&name) => return self.field_of_block(&name),
+            Token::Name(name) if self.is_metal && metal::is_known(&name) => self.metal_call(&name)?,
             Token::Name(name) => match &*name {
                 "true" | "false" => Expr::splat(u32::from(&*name == "true"), Base::Bool, 1),
                 _ if self.is_next("(") => {
@@ -247,7 +254,7 @@ impl Reader {
     }
 
     /// The values which every program has
-    fn built_in(&mut self, name: &str) -> Result<Expr> {
+    pub(super) fn built_in(&mut self, name: &str) -> Result<Expr> {
         let (shown, semantic, ty, is_output) = match name {
             "gl_Position" if !self.is_fragment => ("position", "SV_POSITION", Type::floats(4), true),
             "gl_PointSize" => ("pointSize", "PSIZE", Type::FLOAT, true),
@@ -301,7 +308,7 @@ impl Reader {
     }
 
     /// The sampler for a texture
-    fn sampler(&mut self, texture: &Expr, compares: bool) -> Result<Expr> {
+    pub(super) fn sampler(&mut self, texture: &Expr, compares: bool) -> Result<Expr> {
         let Kind::Var(id) = texture.kind else { return Err(unsupported("an array of textures")) };
         if let Some(&(sampler, own)) = self.samplers.get(&id)
             && own == compares
@@ -436,7 +443,7 @@ fn constructed(ty: Type, mut arguments: Vec<Expr>) -> Result<Expr> {
 }
 
 /// The functions of GLSL which have no texture
-fn function(name: &str, mut arguments: Vec<Expr>) -> Result<Expr> {
+pub fn function(name: &str, mut arguments: Vec<Expr>) -> Result<Expr> {
     use Base::{Bool, Float, Int, UInt};
     let wrong = || Error::new(format!("wrong values for the function {name}"));
     let size = arguments.iter().map(Expr::size).max().unwrap_or_default();

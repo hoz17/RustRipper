@@ -12,7 +12,7 @@ use crate::ir::Function;
 use crate::simplify::simplify;
 
 /// The graphics systems whose programs can be read, the best first
-const PLATFORMS: [i64; 5] = [VULKAN, DIRECT3D, OPENGL[0], OPENGL[1], OPENGL[2]];
+const PLATFORMS: [i64; 6] = [VULKAN, DIRECT3D, METAL, OPENGL[0], OPENGL[1], OPENGL[2]];
 /// OpenGL ES 3, OpenGL for computers, and OpenGL ES 2
 const OPENGL: [i64; 3] = [9, 15, 5];
 /// Keywords of Unity for drawing many objects at once or for both eyes. The code for them needs macros of Unity.
@@ -25,6 +25,7 @@ const SPECIAL_KEYWORDS: [&str; 7] = [
     "STEREO_MULTIVIEW_ON",
     "STEREO_CUBEMAP_RENDER_ON",
 ];
+const METAL: i64 = 14;
 /// Direct3D 11
 const DIRECT3D: i64 = 4;
 const VULKAN: i64 = 18;
@@ -57,6 +58,8 @@ pub struct Text {
     pub programs: Vec<String>,
     /// Programs whose results are different after they were made readable, if this was tested
     pub changed: Vec<String>,
+    /// If this was tested, the vertex and fragment programs of each variant, with the number of the pass and the keywords
+    pub functions: Vec<(String, [Function; 2])>,
 }
 
 /// How many of the compiled forms of each program are written
@@ -79,7 +82,15 @@ pub fn write(shader: &Value, version: UnityVersion, how_many: Variants) -> Text 
         how_many,
         blobs: HashMap::new(),
         text: format!("Shader \"{}\"\n{{\n", form.str("m_Name")),
-        result: Text { text: String::new(), passes: 0, complete: 0, problems: Vec::new(), programs: Vec::new(), changed: Vec::new() },
+        result: Text {
+            text: String::new(),
+            passes: 0,
+            complete: 0,
+            problems: Vec::new(),
+            programs: Vec::new(),
+            changed: Vec::new(),
+            functions: Vec::new(),
+        },
     };
     write_properties(form, &mut writer.text);
     for sub_shader in form.at("m_SubShaders").items() {
@@ -389,8 +400,8 @@ impl Writer<'_> {
     /// The texts of the chosen variants of a pass. The simplest one is the last.
     fn variants(&mut self, pass: &Value, platform: i64, index: usize) -> Result<Written> {
         let names = Keywords::new(self.shader, pass);
-        // For Vulkan and OpenGL, all programs of a pass are together. For Direct3D, each program has variants of its own.
-        let stages: &[&str] = if platform == DIRECT3D { &["progVertex", "progFragment"] } else { &["progVertex"] };
+        // For Vulkan and OpenGL, all programs of a pass are together. For the others, each program has variants of its own.
+        let stages: &[&str] = if matches!(platform, DIRECT3D | METAL) { &["progVertex", "progFragment"] } else { &["progVertex"] };
         let stages: Vec<Vec<Variant>> = stages.iter().map(|stage| variants_of(pass.at(stage), platform)).collect();
         let simplest = choose(&stages[0], &names, None).ok_or_else(|| Error::new("there is no variant"))?.keywords.clone();
         let (text, keywords) = self.program(pass, platform, index, &names, &stages, &simplest)?;
@@ -526,7 +537,11 @@ impl Writer<'_> {
                 let variant = variant.ok_or_else(|| Error::new("there is no variant of the fragment program"))?;
                 let (fragment, mut more) = self.read(variant, index)?;
                 add_common(pass.at("progFragment"), pass, &mut more);
-                crate::dxbc::read((&program, &parameters), (&fragment, &more))?
+                if platform == METAL {
+                    crate::glsl::read_metal(&program.data, &fragment.data)?
+                } else {
+                    crate::dxbc::read((&program, &parameters), (&fragment, &more))?
+                }
             }
         };
         let mut keywords: Vec<String> = wanted.iter().filter_map(|k| names.names.get(k).cloned()).collect();
@@ -542,7 +557,13 @@ impl Writer<'_> {
                 simplify(function);
             }
         }
-        Ok((hlsl::write_pass(&vertex, &mut fragment), keywords))
+        let text = hlsl::write_pass(&vertex, &mut fragment);
+        if TESTS_RESULTS.load(std::sync::atomic::Ordering::Relaxed) {
+            let mut sorted: Vec<&str> = wanted.iter().filter_map(|k| Some(names.names.get(k)?.as_str())).collect();
+            sorted.sort_unstable();
+            self.result.functions.push((format!("{} {}", self.result.passes, sorted.join(" ")), [vertex, fragment]));
+        }
+        Ok((text, keywords))
     }
 
     fn read(&mut self, variant: &Variant, index: usize) -> Result<(Program, Parameters)> {
@@ -643,7 +664,8 @@ fn variants_of(program: &Value, platform: i64) -> Vec<Variant> {
     variants
 }
 
-/// Selects the variant with the wanted keywords or the fewest ones, but one with light if there are any.
+/// Selects the variant which the game would use for the wanted keywords. Not every program of a pass depends on all of them.
+/// Without wanted ones, it is the variant with the fewest, but one with light if there are any.
 fn choose<'v>(variants: &'v [Variant], names: &Keywords, wanted: Option<&[i64]>) -> Option<&'v Variant> {
     let [instancing, stereo, directional, point] =
         ["INSTANCING_ON", "UNITY_SINGLE_PASS_STEREO", "DIRECTIONAL", "POINT"].map(|name| names.find(name));
@@ -651,8 +673,9 @@ fn choose<'v>(variants: &'v [Variant], names: &Keywords, wanted: Option<&[i64]>)
     let needs_light = directional.is_some() || point.is_some();
     let rank = |v: &Variant| {
         let is_special = has(v, instancing) || has(v, stereo);
-        let is_other = wanted.is_some_and(|w| w != &v.keywords[..]);
-        (is_other, is_special, needs_light && !has(v, directional) && !has(v, point), v.keywords.len())
+        let more = wanted.map_or(0, |wanted| v.keywords.iter().filter(|k| !wanted.contains(k)).count());
+        let less = wanted.map_or(0, |wanted| wanted.iter().filter(|k| !v.keywords.contains(k)).count());
+        (more, less, is_special, needs_light && !has(v, directional) && !has(v, point), v.keywords.len())
     };
     variants.iter().min_by_key(|v| rank(v))
 }

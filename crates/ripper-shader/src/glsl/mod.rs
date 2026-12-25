@@ -4,7 +4,10 @@
 //! values, but also the calculations of the compiler. Functions are put into the places where they are used.
 
 mod expressions;
+mod metal;
 mod tokens;
+
+pub use metal::read as read_metal;
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -81,6 +84,9 @@ struct Reader {
     /// The variable for the result of the function which is being put into its place
     results: Vec<Option<VarId>>,
     depth: usize,
+    /// Only for programs for Metal
+    metal: metal::Metal,
+    is_metal: bool,
 }
 
 /// Reads the text of a vertex and a fragment program.
@@ -89,24 +95,7 @@ pub fn read(data: &[u8]) -> Result<(Function, Function)> {
     let mut varyings = Vec::new();
     let mut stage = |define: &str, is_fragment, name: &str| {
         let mut lift = || {
-            let tokens = tokens::read(&text, define)?;
-            let mut reader = Reader {
-                tokens,
-                at: 0,
-                function: Function::default(),
-                is_fragment,
-                scopes: vec![HashMap::new()],
-                functions: HashMap::new(),
-                structures: HashMap::new(),
-                flat_fields: HashSet::new(),
-                globals: Vec::new(),
-                samplers: HashMap::new(),
-                varyings: std::mem::take(&mut varyings),
-                out: Vec::new(),
-                loops: Vec::new(),
-                results: Vec::new(),
-                depth: 0,
-            };
+            let mut reader = Reader::new(tokens::read(&text, define)?, is_fragment, std::mem::take(&mut varyings));
             reader.program()?;
             varyings = reader.varyings;
             Ok(reader.function)
@@ -159,6 +148,28 @@ fn semantic_of(name: &str) -> String {
 }
 
 impl Reader {
+    fn new(tokens: Vec<Token>, is_fragment: bool, varyings: Vec<String>) -> Self {
+        Reader {
+            tokens,
+            at: 0,
+            function: Function::default(),
+            is_fragment,
+            scopes: vec![HashMap::new()],
+            functions: HashMap::new(),
+            structures: HashMap::new(),
+            flat_fields: HashSet::new(),
+            globals: Vec::new(),
+            samplers: HashMap::new(),
+            varyings,
+            out: Vec::new(),
+            loops: Vec::new(),
+            results: Vec::new(),
+            depth: 0,
+            metal: metal::Metal::default(),
+            is_metal: false,
+        }
+    }
+
     fn peek(&self) -> Option<&Token> {
         self.tokens.get(self.at)
     }
@@ -225,6 +236,11 @@ impl Reader {
         }
         let start = self.functions.get("main").and_then(|m| m.first()).map(|m| m.start);
         self.at = start.ok_or_else(|| Error::new("there is no code"))?;
+        self.finish()
+    }
+
+    /// Reads the statements of the program.
+    fn finish(&mut self) -> Result<()> {
         self.scopes.push(HashMap::new());
         self.statements()?;
         self.function.body = std::mem::take(&mut self.out);
@@ -276,18 +292,18 @@ impl Reader {
     fn type_of(&self, name: &str) -> Option<Type> {
         let digit = |text: &str| text.parse::<u8>().ok().filter(|n| (2..=4).contains(n));
         Some(match name {
-            "float" | "double" => Type::FLOAT,
-            "int" => Type::Vector(Base::Int, 1),
-            "uint" => Type::Vector(Base::UInt, 1),
+            "float" | "double" | "half" => Type::FLOAT,
+            "int" | "short" => Type::Vector(Base::Int, 1),
+            "uint" | "ushort" => Type::Vector(Base::UInt, 1),
             "bool" => Type::BOOL,
             _ => {
                 let (kind, number) = name.split_at_checked(name.len().checked_sub(1)?)?;
                 let vector = |base| digit(number).map(|size| Type::Vector(base, size));
                 match kind {
-                    "vec" => return vector(Base::Float),
-                    "ivec" => return vector(Base::Int),
-                    "uvec" => return vector(Base::UInt),
-                    "bvec" => return vector(Base::Bool),
+                    "vec" | "float" | "half" | "packed_float" => return vector(Base::Float),
+                    "ivec" | "int" | "short" => return vector(Base::Int),
+                    "uvec" | "uint" | "ushort" => return vector(Base::UInt),
+                    "bvec" | "bool" => return vector(Base::Bool),
                     "mat" => return digit(number).map(|size| Type::Matrix { rows: size, columns: size }),
                     _ => {}
                 }
@@ -317,7 +333,9 @@ impl Reader {
     /// Reads the lengths of an array.
     fn array_of(&mut self, ty: Type) -> Result<Type> {
         let mut lengths = Vec::new();
-        while self.eat("[") {
+        // Two brackets are the start of attributes for Metal.
+        while self.is_next("[") && !self.tokens.get(self.at + 1).is_some_and(|t| t.is("[")) {
+            self.at += 1;
             // Buffers have as many elements as the game gives them.
             let length = if self.is_next("]") { 0 } else { self.constant()? };
             self.expect("]")?;
@@ -559,6 +577,14 @@ impl Reader {
     /// Reads the first value of a variable, or the values of an array.
     fn initial(&mut self, ty: &Type) -> Result<Vec<Expr>> {
         let Type::Array(..) = ty else { return Ok(vec![self.assigned()?]) };
+        if self.eat("{") {
+            let mut values = Vec::new();
+            while !self.eat("}") {
+                values.push(self.assigned()?);
+                self.eat(",");
+            }
+            return Ok(values);
+        }
         if !self.is_type(self.at) || !self.tokens.get(self.at + 1).is_some_and(|t| t.is("[")) {
             return Err(unsupported("a copy of an array"));
         }
@@ -614,6 +640,9 @@ impl Reader {
         if self.eat("{") {
             let inner = self.inner(Self::statements)?;
             self.out.extend(inner);
+            return Ok(());
+        }
+        if self.is_metal && self.metal_statement()? {
             return Ok(());
         }
         let word = self.peek().and_then(Token::name).unwrap_or_default().to_owned();
@@ -791,6 +820,10 @@ impl Reader {
             return Err(unsupported(format!("the statement {name}")));
         }
         let target = self.unary()?;
+        if self.is_metal && self.is_next(";") {
+            // The method of a texture, which is written already
+            return Ok(());
+        }
         for sign in ["++", "--"] {
             if self.eat(sign) {
                 return self.count(target, sign);

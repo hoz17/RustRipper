@@ -39,12 +39,16 @@ fn main() -> ripper_io::Result<()> {
                         continue;
                     }
                 };
+                if let Some(folder) = std::env::var_os("TEXTS").filter(|_| matches!(program.kind, 1..=8 | 23 | 24)) {
+                    let file = format!("{}_{}_{entry}.txt", game.path_id(id), index);
+                    std::fs::write(std::path::Path::new(&folder).join(file), &program.data)?;
+                }
                 good += 1;
                 bytes += program.data.len();
                 if wanted.is_some() {
                     println!("{name} {platform:?} kind {} keywords {:?} channels {:?}", program.kind, program.keywords, program.channels);
-                    // The programs for OpenGL are texts.
-                    if program.kind < 9 {
+                    // The programs for OpenGL and Metal are texts.
+                    if program.kind < 9 || matches!(program.kind, 23 | 24) {
                         println!("{}", String::from_utf8_lossy(&program.data));
                     }
                     for stage in 0..2 {

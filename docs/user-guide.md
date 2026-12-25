@@ -94,7 +94,7 @@ The folder gets the structure of a Unity project: `Assets`, `Packages` and `Proj
 | Videos, fonts, texts | The original data |
 | Meshes, materials, prefabs, scenes, other assets | The text format of Unity |
 | Scripts | C# with an `.asmdef` file for each assembly |
-| Shaders | Decompiled HLSL if the game has programs for Vulkan, OpenGL or Direct3D 11, as most games for Android and Windows do. The setting *Shader variants* (`--shaders`) decides whether each pass gets one variant for each keyword, only the simplest one, or all of them. Games for iOS give a skeleton with the properties |
+| Shaders | Decompiled HLSL from the programs for Vulkan, OpenGL, Direct3D 11 or Metal. The setting *Shader variants* (`--shaders`) decides whether each pass gets one variant for each keyword, only the simplest one, or all of them |
 
 The settings have two choices for other programs than Unity: each sprite as a PNG image, and each mesh as an OBJ model. These files are in the folder `Extra` beside `Assets`, so Unity does not import them.
 

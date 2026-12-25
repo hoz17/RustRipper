@@ -84,11 +84,12 @@ fn number(text: &str) -> Result<(Token, usize)> {
             length += 1;
             Token::UInt(value)
         }
-        (Token::Int(value), Some('f' | 'F')) if hexadecimal.is_none() => {
+        // An `h` is for half as many bits, in programs for Metal.
+        (Token::Int(value), Some('f' | 'F' | 'h' | 'H')) if hexadecimal.is_none() => {
             length += 1;
             Token::Float(value as f32)
         }
-        (token @ Token::Float(_), Some('f' | 'F')) => {
+        (token @ Token::Float(_), Some('f' | 'F' | 'h' | 'H')) => {
             length += 1;
             token
         }

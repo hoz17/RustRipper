@@ -12,8 +12,8 @@ State of 2026-12-25, version 0.0.5. Change this file together with the code.
 | Scripts of Mono games | Works, with few compile errors |
 | Scripts of IL2CPP games for ARM64 | Mostly readable, not free of errors |
 | Scripts of IL2CPP games for other processors | Only declarations |
-| Shaders with programs for Vulkan, OpenGL or Direct3D 11 | Readable HLSL. Each pass has one variant for each keyword, or all of them. All 14 800 programs of three games which were tried compile in the editor of Unity 6 |
-| Shaders with programs only for Metal | Only a skeleton with the properties |
+| Shaders with programs for Vulkan, OpenGL, Direct3D 11 or Metal | Readable HLSL. Each pass has one variant for each keyword, or all of them. All of them compile in the editor of Unity 6 |
+| Shaders of iOS games which were compiled by the tools of Apple | Only a skeleton with the properties. This has not been seen in a game yet |
 | Animation clips and controllers | Written in the format of the editor. They match the original files of a project, but were not opened in the editor yet |
 | Prefabs of user interfaces | Exported, but not shown in the 3D view |
 
@@ -35,6 +35,7 @@ Shaders of two Android games with programs for Vulkan, and of two Windows games 
 | Passes with programs | 241 | 325 | 348 | 426 |
 | Decompiled | 239 | 320 | 345 | 424 |
 | Errors of the HLSL compiler of Windows | 0 | 0 | 0 | 0 |
+| Programs which the editor of Unity 6 cannot compile | 0 of 3 460 | not tried | 0 of 8 394 | 0 of 5 770 |
 | Programs whose results change when they are made readable | 0 | 0 | 0 | 0 |
 
 The missing passes of the Android games have no variant without instancing, or read the former content of the target. OpenGL has programs for some of them, which were only counted for the first game. The ones of the Windows games use rare instructions, such as writing to a texture.
@@ -42,6 +43,8 @@ The missing passes of the Android games have no variant without instancing, or r
 For Direct3D, the HLSL was also compiled again, and each kind of instruction occurs about as often as in the original programs. So the reader does not mistake one instruction for another.
 
 Of the 1 866 programs for OpenGL in the Android games, 1 846 can be read. The first game has the same shaders for Vulkan and OpenGL. With the same inputs, both forms give the same results for 424 of 468 programs. As far as checked, the others differ in the depth or the direction of the vertical axis, where the two systems are not the same.
+
+For Metal, there was no game to try. Instead, Unity 6 built 148 shaders and materials for iOS and for Android. All 360 passes with 2 041 variants can be read, and the HLSL compiles in the editor. With the same inputs, 4 582 of 4 592 programs give the same results as the ones for Vulkan. The others compare depths in another way for Metal, or their outputs could not be matched. Unity for macOS may store Metal programs in the compiled form of Apple, which cannot be read.
 
 The scripts of the game itself are compiled against the assemblies of the original project. 7 of the 40 errors come from these assemblies and not from the scripts. Numbers in this file before version 0.0.5 were measured with made-up assemblies and are much higher.
 
@@ -68,7 +71,8 @@ Unity 2021.3 (IL2CPP, x64) was only tried for reading assets and declarations. P
 
 **Shaders**
 
-- Only the variant with the fewest keywords is written. The others are missing, and so are geometry and tessellation programs.
+- Geometry and tessellation programs are missing, and so are variants for instancing and for both eyes at once.
+- For several keywords at once, the first variant which fits is used, if only one variant for each keyword is written.
 - The text uses its own declarations instead of the include files of Unity.
 
 **Export**
@@ -88,5 +92,5 @@ Checked with three games:
 ## Next steps
 
 1. IL2CPP: the problems above, in the order of how many errors they cause, then unit tests for `arm64`
-2. Shaders: several variants, and programs for Metal
+2. Shaders: geometry programs, and a real game for iOS to try
 3. A preview for user interfaces and for animations

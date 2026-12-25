@@ -102,7 +102,7 @@ Thư mục xuất ra có cấu trúc của project Unity: `Assets`, `Packages`, 
 | Video, font, văn bản | Dữ liệu gốc |
 | Mesh, material, prefab, scene, asset khác | Định dạng văn bản của Unity |
 | Script | C#, mỗi assembly có một file `.asmdef` |
-| Shader | HLSL được decompile nếu game có chương trình Vulkan, OpenGL (game Android) hoặc Direct3D 11 (đa số game Windows). Game iOS chỉ có khung và các thuộc tính |
+| Shader | HLSL được decompile từ chương trình Vulkan, OpenGL (game Android), Direct3D 11 (đa số game Windows) hoặc Metal (game iOS). Mục *Biến thể shader* trong cài đặt chọn số biến thể cho mỗi pass |
 
 Trong cài đặt có thể xuất thêm từng sprite dạng PNG và từng mesh dạng OBJ cho các phần mềm khác. Chúng nằm trong thư mục `Extra` cạnh `Assets`, nên Unity không import.
 
@@ -144,8 +144,8 @@ Script của game Mono lấy từ code .NET nên rất gần bản gốc. Script
 | Script của game Mono | Dùng được, còn ít lỗi compile |
 | Script của game IL2CPP ARM64 | Đọc được phần lớn, còn ít lỗi compile. Code vẫn có thể khác bản gốc |
 | Script của game IL2CPP khác | Chỉ có khai báo |
-| Shader có chương trình Vulkan, OpenGL hoặc Direct3D 11 | Đọc được, mỗi từ khóa một biến thể (hoặc tất cả). Toàn bộ shader của ba game đã thử đều biên dịch được trong Unity 6 |
-| Shader chỉ có Metal (game iOS) | Chỉ có khung |
+| Shader có chương trình Vulkan, OpenGL, Direct3D 11 hoặc Metal | Đọc được, mỗi từ khóa một biến thể (hoặc tất cả). Toàn bộ shader của ba game đã thử đều biên dịch được trong Unity 6 |
+| Shader game iOS đã biên dịch sẵn bằng công cụ của Apple | Chỉ có khung (chưa gặp game nào như vậy) |
 | Animation clip, animator controller | Xuất đúng định dạng của Unity Editor, đã so với file gốc nhưng chưa mở thử trong Editor. Trong app chỉ xem được dạng chữ |
 | Xem trước prefab giao diện (UI) | Chưa có |
 

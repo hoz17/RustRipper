@@ -13,7 +13,7 @@ RustRipper opens Unity games, shows their files in the app, and exports them to 
 - View code, textures and sprites, audio clips, videos, 3D models and prefabs in the app.
 - Export everything, or a selection, to a folder. Textures can be PNG, TGA, BMP or JPEG, sounds WAV or the original format, and sprites and meshes can also be written as PNG and OBJ files.
 - Change the look of the window, how games are opened and what is exported in the settings.
-- Decompile shaders with programs for Vulkan, OpenGL or Direct3D 11 to readable HLSL. This includes most games for Android and Windows.
+- Decompile shaders with programs for Vulkan, OpenGL, Direct3D 11 or Metal to readable HLSL.
 - See when there is a new version, and install it with one click. This can be turned off.
 - Decompile C# scripts:
   - **Mono games:** from the assemblies.
@@ -21,7 +21,7 @@ RustRipper opens Unity games, shows their files in the app, and exports them to 
 
 ## What is missing
 
-- Shaders with programs only for Metal, as in games for iOS, are written as a skeleton.
+- Shaders for Metal were only tried with files which Unity built for iOS, not with a published game.
 - Animation clips and controllers are written in the format of the Unity editor, but were not opened in it yet. The app shows them as text.
 - IL2CPP games for other processors than ARM64 only get declarations without method bodies.
 - The app is only tested on Windows.

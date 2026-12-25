@@ -89,6 +89,8 @@ Their sources and licenses are in [THIRD_PARTY.md](../THIRD_PARTY.md).
 4. `split.rs` gives each value a variable of its own. `retype.rs` finds the types of the ones which were registers. `simplify.rs` puts values where they are used, and `tidy.rs` finds functions such as `mul`, `lerp` and `normalize` in the calculations.
 5. `hlsl.rs` writes the tree as text.
 
-Another kind of program needs only another reader for step 3.
+Another kind of program needs only another reader for step 3. The one for Metal, `glsl/metal.rs`, uses most of the reader for OpenGL, because Unity stores both as text from the same compiler.
 
-`eval.rs` runs a tree with made-up inputs. The example `shaders` uses it to compare each program before and after step 4: `cargo run --release -p ripper-shader --example shaders -- <game> <folder>`. It also writes each program as a file, which an HLSL compiler can check.
+`lab.rs` does this for several variants of a pass, and puts them into `#if` blocks. Vertex and fragment programs for Direct3D and Metal have variants of their own. For each set of keywords, the ones which match best belong together, as in the game.
+
+`eval.rs` runs a tree with made-up inputs. The example `shaders` uses it to compare each program before and after step 4: `cargo run --release -p ripper-shader --example shaders -- <game> <folder>`. It also writes each program as a file, which an HLSL compiler can check. The example `compare` does the same for two games with the same shaders for different graphics systems.

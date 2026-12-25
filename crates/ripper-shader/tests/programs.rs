@@ -480,3 +480,94 @@ fn opengl_programs_become_readable() {
         let _ = glsl::read(&OPENGL.as_bytes()[..length]);
     }
 }
+
+/// A program for Metal as Unity stores it: a few numbers, the name of the function and the text
+fn metal(text: &str) -> Vec<u8> {
+    let mut data = Vec::new();
+    for number in [0xf00d_cafe_u32, 16, 0, 0] {
+        data.extend(number.to_le_bytes());
+    }
+    data.extend(b"xlatMtlMain\0#include <metal_stdlib>\nusing namespace metal;\n");
+    data.extend(text.as_bytes());
+    data
+}
+
+#[test]
+fn metal_programs_become_readable() {
+    let vertex = metal(
+        "struct VGlobals_Type { float4 hlslcc_mtx4x4unity_MatrixVP[4]; float4 _MainTex_ST; };
+        struct Mtl_VertexIn { float4 POSITION0 [[ attribute(0) ]] ; float2 TEXCOORD0 [[ attribute(1) ]] ; };
+        struct Mtl_VertexOut { float4 mtl_Position [[ position, invariant ]]; float2 TEXCOORD0 [[ user(TEXCOORD0) ]]; };
+        vertex Mtl_VertexOut xlatMtlMain(
+            constant VGlobals_Type& VGlobals [[ buffer(0) ]],
+            Mtl_VertexIn input [[ stage_in ]])
+        {
+            Mtl_VertexOut output;
+            float4 u_xlat0;
+            u_xlat0 = input.POSITION0.yyyy * VGlobals.hlslcc_mtx4x4unity_MatrixVP[1];
+            u_xlat0 = fma(VGlobals.hlslcc_mtx4x4unity_MatrixVP[0], input.POSITION0.xxxx, u_xlat0);
+            u_xlat0 = fma(VGlobals.hlslcc_mtx4x4unity_MatrixVP[2], input.POSITION0.zzzz, u_xlat0);
+            output.mtl_Position = fma(VGlobals.hlslcc_mtx4x4unity_MatrixVP[3], input.POSITION0.wwww, u_xlat0);
+            output.TEXCOORD0.xy = fma(input.TEXCOORD0.xy, VGlobals._MainTex_ST.xy, VGlobals._MainTex_ST.zw);
+            return output;
+        }",
+    );
+    let fragment = metal(
+        "constant uint32_t rp_output_remap_mask [[ function_constant(1) ]];
+        constant const uint rp_output_remap_0 = (rp_output_remap_mask >> 0) & 0xF;
+        constexpr sampler sampler_LinearClamp(filter::linear,mip_filter::nearest,address::clamp_to_edge);
+        struct Mtl_FragmentIn { float2 TEXCOORD0 [[ user(TEXCOORD0) ]] ; };
+        struct Mtl_FragmentOut { half4 SV_Target0 [[ color(rp_output_remap_0) ]]; };
+        fragment Mtl_FragmentOut xlatMtlMain(
+            texture2d<half, access::sample > _MainTex [[ texture(0) ]] ,
+            texture2d_array<float, access::sample > _Slices [[ texture(1) ]] ,
+            bool mtl_FrontFace [[ front_facing ]],
+            Mtl_FragmentIn input [[ stage_in ]])
+        {
+            Mtl_FragmentOut output;
+            half4 u_xlat16_0;
+            bool u_xlatb1;
+            u_xlat16_0 = _MainTex.sample(sampler_LinearClamp, input.TEXCOORD0.xy, bias(-1.0));
+            u_xlatb1 = u_xlat16_0.w<half(0.5h);
+            if(u_xlatb1){discard_fragment();}
+            u_xlat16_0 = u_xlat16_0 * half4(_Slices.sample(sampler_LinearClamp, input.TEXCOORD0.xy, round(input.TEXCOORD0.x)));
+            output.SV_Target0.xyz = select(u_xlat16_0.xyz, u_xlat16_0.zyx, bool3(mtl_FrontFace));
+            output.SV_Target0.w = half(as_type<float>(0x3f000000u));
+            return output;
+        }",
+    );
+    let (mut vertex, mut fragment) = glsl::read_metal(&vertex, &fragment).unwrap();
+    let before = [vertex.clone(), fragment.clone()];
+    simplify(&mut vertex);
+    simplify(&mut fragment);
+    for (before, after) in before.iter().zip([&vertex, &fragment]) {
+        for seed in 1..9 {
+            assert!(eval::is_same(&eval::run(before, seed).unwrap(), &eval::run(after, seed).unwrap()));
+        }
+    }
+    let text = hlsl::write_pass(&vertex, &mut fragment);
+    for part in [
+        "o.position = mul(unity_MatrixVP, v.vertex);",
+        "o.texcoord0 = v.texcoord0 * _MainTex_ST.xy + _MainTex_ST.zw;",
+        "SamplerState sampler_LinearClamp;",
+        "Texture2DArray _Slices;",
+        "_MainTex.SampleBias(sampler_LinearClamp, i.texcoord0, -1.0)",
+        // The number of the texture in an array is rounded by HLSL.
+        "_Slices.Sample(sampler_LinearClamp, i.texcoord0.xyx)",
+        "discard;",
+        "bool isFrontFace : SV_IsFrontFace",
+        "0.5",
+    ] {
+        assert!(text.contains(part), "{part} is missing in\n{text}");
+    }
+}
+
+#[test]
+fn compiled_metal_programs_are_errors() {
+    let mut data = metal("");
+    let start = data.iter().position(|b| *b == b'#').unwrap();
+    data.truncate(start);
+    data.extend(b"MTLB\x01\x00");
+    let error = glsl::read_metal(&data, &data).unwrap_err().to_string();
+    assert!(error.contains("compiled form"), "{error}");
+}

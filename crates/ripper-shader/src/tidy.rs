@@ -112,7 +112,17 @@ fn improve(value: &Expr) -> Option<Expr> {
         Kind::Construct(parts) => {
             // Parts which were different values before can be components of one variable.
             let again = Expr::construct(parts.clone(), value.base());
-            if again != *value { Some(again) } else { transposed(parts).or_else(|| joined(parts, value)) }
+            if again != *value {
+                return Some(again);
+            }
+            // `float3(x.xx, x)` is `x` for all components.
+            let one = parts.first().and_then(repeated);
+            if let Some(one) = one
+                && parts.iter().all(|p| repeated(p).as_ref() == Some(&one))
+            {
+                return Some(one.widened(value.size()));
+            }
+            transposed(parts).or_else(|| joined(parts, value))
         }
         _ => None,
     }
