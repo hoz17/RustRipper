@@ -9,9 +9,11 @@ use super::structs::Pieces;
 use super::value::*;
 use super::walks::is_distance;
 use crate::ast::*;
+use crate::decompile::access::is_accessible;
 use crate::decompile::flow::conditional;
 use crate::decompile::types::{is_bool, is_float, lowest_bit, negate};
 use crate::model::*;
+use std::sync::Arc;
 
 const INT: Type = Type::Primitive(Primitive::I32);
 const LONG: Type = Type::Primitive(Primitive::I64);
@@ -964,6 +966,16 @@ impl Lifter<'_, '_> {
         }
     }
 
+    /// The structure whose only field this is, if the code cannot use the field: a `DateTime` has only a private number.
+    pub fn around_hidden(&self, value: &Value) -> Option<(Expr, Type)> {
+        let Value::Expr(Expr::Field(Some(object), field)) = value else { return None };
+        let of = self.context.type_of(object);
+        let (owner, index) = field.id?;
+        let flags = self.context.code.get(owner).fields.get(index as usize)?.flags;
+        let is_only = self.shape(&of) == Shape::Struct && self.size_of(&of) == self.size_of(&field.field_type);
+        (is_only && !is_accessible(self.context, owner, flags)).then(|| ((**object).clone(), of))
+    }
+
     /// One of two values
     pub fn choose(&mut self, condition: Expr, a: Value, b: Value) -> Lift<Value> {
         if a == b {
@@ -972,6 +984,14 @@ impl Lifter<'_, '_> {
         if let (Some(x), Some(y)) = (self.text_behind(&a), self.text_behind(&b)) {
             let value = conditional(self.context, condition, x, y);
             return Ok(Value::Behind(self.keep_as(value, Type::STRING)));
+        }
+        if let (Some((x, of)), Some((y, other))) = (self.around_hidden(&a), self.around_hidden(&b))
+            && of == other
+            && let Some(size) = self.size_of(&of)
+        {
+            let value = conditional(self.context, condition, x, y);
+            let value = self.keep_as(value, of.clone());
+            return Ok(self.part(&Arc::new((value, of)), 0, size));
         }
         let of = match (&a, &b) {
             (Value::Expr(x), Value::Expr(y)) => {

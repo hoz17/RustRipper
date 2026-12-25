@@ -142,7 +142,7 @@ impl Decompiler {
         let read = self.read_graph(&mut context, &method);
         let (mut graph, first_parameter) = read.ok()?;
         self.inline_arguments(&context, &mut graph);
-        let mut has_gaps = false;
+        let mut has_gaps = !graph.notes.is_empty();
         let mut look = |value: &Expr| value.visit(&mut |part| has_gaps |= matches!(part, Expr::Unknown(..)));
         for node in &graph.nodes {
             node.statements.iter().for_each(|s| s.expressions(&mut look));
@@ -864,7 +864,21 @@ impl Matcher<'_, '_> {
     /// The first place to which all ways lead. The variables which get their values before it are added to a list.
     fn meet(&self, starts: &[Position], skipped: &mut Vec<VarId>) -> Option<Position> {
         let ways: Vec<Vec<(Position, Option<VarId>)>> = starts.iter().map(|s| steps(self.graph, self.values, *s)).collect();
-        let place = ways.first()?.iter().map(|s| s.0).find(|p| ways.iter().all(|w| w.iter().any(|s| s.0 == *p)))?;
+        let common = ways.first()?.iter().map(|s| s.0).find(|p| ways.iter().all(|w| w.iter().any(|s| s.0 == *p)));
+        let Some(place) = common else {
+            // Several ends of the method without a result are the same.
+            let is_end = |way: &Vec<(Position, Option<VarId>)>| {
+                way.last().is_some_and(|((node, index), _)| {
+                    let node = &self.graph.nodes[*node];
+                    *index == node.statements.len() && matches!(node.end, End::Return(None))
+                })
+            };
+            if !ways.iter().all(is_end) {
+                return None;
+            }
+            skipped.extend(ways.iter().flatten().filter_map(|s| s.1));
+            return Some(ways.first()?.last()?.0);
+        };
         for way in &ways {
             let count = way.iter().position(|s| s.0 == place)?;
             skipped.extend(way[..=count].iter().filter_map(|s| s.1));

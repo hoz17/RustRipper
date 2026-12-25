@@ -2,13 +2,19 @@
 //!
 //! Native code copies and clears structures in parts, also those whose fields are private.
 
-use super::tree::transform_lists;
+use super::access::is_accessible;
+use super::tree::{transform_block, transform_lists};
 use super::types::Context;
 use crate::ast::*;
 use crate::model::*;
 
 /// Writes `a.x = b.x; a.y = b.y;` as `a = b;` and `a.x = 0; a.y = null;` as `a = default(T);`.
 pub fn join_fields(context: &Context, block: &mut Block) {
+    transform_block(block, &mut |value| {
+        if let Some(source) = copied(context, value) {
+            *value = source;
+        }
+    });
     transform_lists(block, &mut |list| {
         let mut index = 0;
         while index < list.len() {
@@ -18,6 +24,41 @@ pub fn join_fields(context: &Context, block: &mut Block) {
             index += 1;
         }
     });
+}
+
+/// The other structure if a new one gets all fields of it: `new T { x = a.x, y = a.y }`
+fn copied(context: &Context, value: &Expr) -> Option<Expr> {
+    let Expr::New(method, arguments, members) = value else { return None };
+    if !arguments.is_empty() || !context.code.is_value_type(&method.owner) {
+        return None;
+    }
+    let definition = context.code.get(context.code.definition(&method.owner)?);
+    let count = definition.fields.iter().filter(|f| f.flags & field_flags::STATIC == 0).count();
+    // Other types cannot set hidden fields, so this has to be a copy. The fields which are not here have no value yet.
+    let is_hidden = |field: &FieldRef| {
+        field.id.is_some_and(|(owner, index)| !is_accessible(context, owner, context.code.get(owner).fields[index as usize].flags))
+    };
+    let mut has_hidden = false;
+    let mut source = None;
+    for member in members {
+        let from = match member {
+            Initializer::Member(name, Expr::Field(Some(from), field)) if field.name == *name && field.owner == method.owner => {
+                has_hidden |= is_hidden(field);
+                from
+            }
+            Initializer::Member(name, Expr::Property(Some(from), getter, _))
+                if getter.name.strip_prefix("get_") == Some(&**name) && getter.owner == method.owner =>
+            {
+                from
+            }
+            _ => return None,
+        };
+        if source.is_some_and(|s: &Expr| *s != **from) || !is_place(from) {
+            return None;
+        }
+        source = Some(&**from);
+    }
+    source.filter(|_| members.len() == count || has_hidden).cloned()
 }
 
 /// The object, the field and the value of `object.field = value`

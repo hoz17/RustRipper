@@ -206,6 +206,7 @@ impl Decompiler {
             }
         }
         let mut block = structure::structure(&mut graph).ok_or_else(|| Error::new("the code is nested too deeply"))?;
+        block.splice(0..0, graph.notes.drain(..).map(Stmt::Comment));
         if kind == Some(Machine::Iterator) {
             restore_yield(&mut block);
         }

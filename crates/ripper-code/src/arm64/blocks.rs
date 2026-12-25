@@ -408,10 +408,18 @@ impl Flow {
                 }
             }
         }
+        // The stack is checked before a method is left, also in front of these functions.
+        let is_stack_check = |block: &CodeBlock| {
+            self.code[block.start..block.end]
+                .iter()
+                .any(|i| matches!(i.op, Op::Call(target) if program.import(target) == Some("__stack_chk_fail")))
+        };
+        let stack_checks: Vec<bool> = self.blocks.iter().map(is_stack_check).collect();
         // Blocks which only lead to one of these
         for _ in 0..4 {
             for index in 0..self.blocks.len() {
-                if let ([next], None) = (self.blocks[index].targets.as_slice(), self.blocks[index].failure)
+                let mut targets = self.blocks[index].targets.iter().filter(|t| !stack_checks[**t]);
+                if let (Some(next), None, None) = (targets.next(), targets.next(), self.blocks[index].failure)
                     && let Some(failure) = self.blocks[*next].failure
                     && self.code[self.blocks[index].start..self.blocks[index].end]
                         .iter()

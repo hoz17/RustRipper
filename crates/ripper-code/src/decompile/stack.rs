@@ -28,6 +28,8 @@ pub struct Graph {
     pub nodes: Vec<Node>,
     /// The scope around each scope. The first one is the whole method.
     pub scopes: Vec<usize>,
+    /// What is missing in the code
+    pub notes: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -209,7 +211,7 @@ pub fn build(context: &mut Context, body: &IlBody, layout: Layout, data: FieldDa
             builder.run()?
         }
     };
-    Ok(Graph { nodes, scopes })
+    Ok(Graph { nodes, scopes, notes: Vec::new() })
 }
 
 /// Runs one instruction with the given values. Returns the result, if there is one, and adds the statements to the others.

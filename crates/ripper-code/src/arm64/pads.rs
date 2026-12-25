@@ -57,12 +57,13 @@ impl Flow {
             return self.pad_at(sites, last.address);
         }
         // The check before an access
-        let mut failed = self.blocks[block].targets.iter().copied().find(|t| self.blocks[*t].failure.is_some())?;
+        let next = |block: usize| self.blocks[block].targets.iter().copied().find(|t| self.blocks[*t].failure.is_some());
+        let mut failed = next(block)?;
         for _ in 0..6 {
             if let Some(call) = call_in(failed) {
                 return self.pad_at(sites, call.address);
             }
-            failed = *self.blocks[failed].targets.first()?;
+            failed = next(failed)?;
         }
         None
     }

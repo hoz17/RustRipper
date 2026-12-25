@@ -4,12 +4,14 @@
 //! from `switch` statements or `else if`, but the compiler moves the parts to the end, so all conditions are negated.
 
 use super::flow::null_check;
+use super::operators::find_method;
 use super::stack::is_pure;
 use super::structure::can_complete;
 use super::tree::{count_in, transform_block, transform_expression, transform_lists, visit_block, visit_expression};
-use super::types::{Context, negate};
+use super::types::{Context, is_comparison, negate};
 use crate::ast::*;
 use crate::model::*;
+use std::sync::Arc;
 
 pub fn restore_patterns(context: &mut Context, block: &mut Block) {
     transform_block(block, &mut |part| {
@@ -27,6 +29,7 @@ pub fn restore_patterns(context: &mut Context, block: &mut Block) {
         }
     });
     transform_lists(block, &mut |list| {
+        restore_clamps(context, list);
         for statement in list.iter_mut() {
             order(statement);
         }
@@ -43,6 +46,53 @@ pub fn restore_patterns(context: &mut Context, block: &mut Block) {
             }
         }
     });
+}
+
+/// Writes the code of `Math.Clamp`, which starts with a check of the limits, as a call again.
+fn restore_clamps(context: &Context, list: &mut Block) {
+    let limits = |statement: &Stmt| {
+        let Stmt::If(_, then, other) = statement else { return None };
+        let [Stmt::Expr(Expr::Call(None, method, arguments))] = &then[..] else { return None };
+        let [least, most] = &arguments[..] else { return None };
+        (other.is_empty() && &*method.name == "ThrowMinMaxException").then(|| (method.owner.clone(), least.clone(), most.clone()))
+    };
+    let mut index = 0;
+    while index + 1 < list.len() {
+        let Some((owner, least, most)) = limits(&list[index]) else {
+            index += 1;
+            continue;
+        };
+        let mut is_found = false;
+        transform_block(std::slice::from_mut(&mut list[index + 1]), &mut |part| {
+            // The value is the last operand of the first comparison which is not a limit.
+            let Expr::Conditional(first, a, rest) = &*part else { return };
+            let Expr::Conditional(second, b, c) = &**rest else { return };
+            let value = if **a == least && **c == most {
+                b
+            } else if **a == least && **b == most {
+                c
+            } else {
+                return;
+            };
+            let compares = |test: &Expr, limit: &Expr| {
+                matches!(test, Expr::Binary(op, x, y) if is_comparison(*op)
+                    && (**x == **value && **y == *limit || **x == *limit && **y == **value))
+            };
+            if !compares(first, &least) || !compares(second, &most) || !is_pure(value) {
+                return;
+            }
+            let of = context.type_of(value);
+            if let Some(method) = find_method(context, &owner, "Clamp", &[&of, &of, &of]) {
+                let arguments = vec![(**value).clone(), least.clone(), most.clone()];
+                *part = Expr::Call(None, Arc::new(method), arguments);
+                is_found = true;
+            }
+        });
+        if is_found {
+            list.remove(index);
+        }
+        index += 1;
+    }
 }
 
 /// `is` is false for null, so `a != null && a is Type` needs only the second part.

@@ -1219,6 +1219,7 @@ mod tests {
                 node(Vec::new(), End::Return(Some(is(BinaryOp::NotEqual, variable(2), 0)))),
             ],
             scopes: vec![0],
+            notes: Vec::new(),
         };
         separate_results(&mut graph);
         let result = |node: usize| match &graph.nodes[node].end {

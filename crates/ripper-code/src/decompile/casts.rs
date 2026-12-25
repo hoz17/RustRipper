@@ -3,6 +3,8 @@
 //! A variable with values of several classes gets the type which they have in common, and optimized code can use an
 //! object as another class without a test. C# needs a cast at the places which use a member of the actual class.
 
+use std::sync::Arc;
+
 use super::rules::derives;
 use super::tree::transform_block;
 use super::types::Context;
@@ -46,6 +48,15 @@ pub fn add_casts(context: &Context, block: &mut Block, result: &Type, method: &M
         }
         Expr::As(inner, of) if !allows_as(context, method, of) => {
             *value = Expr::Cast(of.clone(), std::mem::replace(inner, Box::new(Expr::NULL)));
+        }
+        // A variable for one of several tasks does not have the type with the result.
+        Expr::Await(task, result) if *result != Type::VOID => {
+            let of = context.type_of(task);
+            let is_plain = context.code.name_of(&of).is_some_and(|(space, name)| space == "System.Threading.Tasks" && name == "Task");
+            if is_plain && let Some(generic) = context.code.find(None, "System.Threading.Tasks", "Task`1") {
+                let to = Type::Generic(Arc::new((Type::Class(generic), vec![result.clone()])));
+                add(context, task, &to);
+            }
         }
         Expr::Cast(to, inner) if matches!(**inner, Expr::Conditional(..)) => {
             let to = to.clone();

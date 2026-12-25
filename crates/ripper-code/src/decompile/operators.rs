@@ -257,7 +257,7 @@ fn whole_object<'e>(context: &Context, of: &Type, names: &[&str], parts: &[&'e E
     (parts.len() == names.len() && parts.iter().enumerate().all(fits)).then_some(object)
 }
 
-fn find_method(context: &Context, of: &Type, name: &str, parameters: &[&Type]) -> Option<MethodRef> {
+pub fn find_method(context: &Context, of: &Type, name: &str, parameters: &[&Type]) -> Option<MethodRef> {
     let owner = context.code.definition(of)?;
     let methods = &context.code.get(owner).methods;
     let index = methods.iter().position(|m| {

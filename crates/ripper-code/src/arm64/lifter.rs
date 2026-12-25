@@ -580,6 +580,10 @@ impl<'a> Lifter<'a, '_> {
             let mut borders: BTreeSet<u32> = BTreeSet::new();
             if !self.joins.contains_key(&(block, location)) {
                 values.iter().for_each(|v| add_borders(v, &mut borders));
+                // One field of a structure was replaced by a number.
+                if borders.is_empty() && values.iter().any(|v| self.is_small(v)) {
+                    values.iter().for_each(|v| self.add_field_borders(v, &mut borders));
+                }
                 for (place, join) in self.joins.range((block, Location::Piece(register, 0))..=(block, Location::Piece(register, u8::MAX))) {
                     let Location::Piece(_, offset) = place.1 else { continue };
                     borders.extend([offset.into(), u32::from(offset) + join.size]);
@@ -605,6 +609,20 @@ impl<'a> Lifter<'a, '_> {
             }
         }
         result
+    }
+
+    /// Whether a value only fills the first half of a register
+    fn is_small(&self, value: &Value) -> bool {
+        matches!(value, Value::Expr(part) if self.size_of(&self.context.type_of(part)).is_some_and(|size| size <= 4))
+    }
+
+    /// The places at which the fields of a structure in a register start and end
+    fn add_field_borders(&self, value: &Value, borders: &mut BTreeSet<u32>) {
+        let Value::Part(source, start, size @ 5..) = value else { return };
+        let Some(leaves) = self.layout(&source.1).and_then(|layout| layout.leaves.clone()) else { return };
+        for leaf in leaves.iter().filter(|leaf| leaf.offset >= *start && leaf.offset + u32::from(leaf.size) <= start + size) {
+            borders.extend([leaf.offset - start, leaf.offset - start + u32::from(leaf.size)]);
+        }
     }
 
     fn stack_items(&mut self, block: usize, states: &[&State], result: &mut Vec<Item>) {
@@ -834,6 +852,16 @@ impl<'a> Lifter<'a, '_> {
                 });
             }
             return Some((Form::Part(source.1.clone(), offset, size), result));
+        }
+        if let Some((_, of)) = values.iter().find_map(|v| self.around_hidden(v)) {
+            let whole = |value: &Value| match value {
+                Value::Number(0) => Some(Expr::Default(of.clone())),
+                value => self.around_hidden(value).filter(|(_, other)| *other == of).map(|(source, _)| source),
+            };
+            let result: Option<Vec<Expr>> = values.iter().map(whole).collect();
+            if let (Some(result), Some(size)) = (result, self.size_of(&of)) {
+                return Some((Form::Part(of, 0, size), result));
+            }
         }
         if values.iter().any(|v| matches!(v, Value::Literal(..) | Value::Behind(_))) || values.iter().all(|v| matches!(v, Value::Number(_)))
         {
@@ -1070,6 +1098,11 @@ impl<'a> Lifter<'a, '_> {
                         }
                         if let Some((source, from, o, s)) = self.origin(value)
                             && (from, o, s) == (of.clone(), *offset, *size)
+                        {
+                            return Some(source);
+                        }
+                        if let Some((source, from)) = self.around_hidden(value)
+                            && (from, 0, layout.size) == (of.clone(), *offset, *size)
                         {
                             return Some(source);
                         }
@@ -1356,7 +1389,7 @@ impl<'a> Lifter<'a, '_> {
                 *target = target.checked_sub(MARK).unwrap_or(*target);
             }
         }
-        let mut graph = Graph { nodes, scopes: vec![0] };
+        let mut graph = Graph { nodes, scopes: vec![0], notes: Vec::new() };
         let mut gaps: Vec<(u64, String)> = std::mem::take(&mut self.gaps);
         let first_address = self.flow.code[0].address;
         if let Some(problem) = self.flow.problem {
@@ -1387,6 +1420,7 @@ impl<'a> Lifter<'a, '_> {
             };
             if let Err(reason) = super::regions::add_handlers(self.context, &mut graph, codes, handlers, kind) {
                 gaps.push((first_address, format!("an exception handler: {reason}")));
+                graph.notes.push(format!("a `catch` or `finally` is missing here: {reason}"));
             }
         }
         let parameters = self.first_parameter..self.first_parameter + self.method.parameters.len() as VarId;

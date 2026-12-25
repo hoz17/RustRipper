@@ -128,7 +128,8 @@ fn try_handlers(context: &mut Context, graph: &mut Graph, codes: Vec<NodeCode>, 
     };
     let result = regions.run(starts, kind == MethodKind::Iterator);
     result?;
-    *graph = Graph { nodes: regions.nodes, scopes: regions.scopes };
+    graph.nodes = regions.nodes;
+    graph.scopes = regions.scopes;
     compact(graph);
     Ok(())
 }

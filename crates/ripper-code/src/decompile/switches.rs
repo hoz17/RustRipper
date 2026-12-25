@@ -1,10 +1,11 @@
 //! Compilers turn `switch` statements into many comparisons if the values are texts or far away from each other. Here they become one
 //! statement again.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-use super::flow::variable_assignment;
+use super::flow::{replace_variable, variable_assignment};
 use super::stack::{End, Graph, NodeId};
+use super::tree::{count_in, count_in_expression, visit_expression, visit_variables};
 use crate::ast::*;
 use crate::model::*;
 
@@ -132,19 +133,23 @@ impl Search<'_> {
         *self.other.get_or_insert(index) == index
     }
 
-    /// Follows jumps which do nothing else.
-    fn skip(&self, mut index: NodeId) -> NodeId {
-        for _ in 0..20 {
-            match &self.graph.nodes[index] {
-                node if !node.statements.is_empty() => break,
-                node => match node.end {
-                    End::Jump(next) if self.graph.nodes[next].scope == node.scope => index = next,
-                    _ => break,
-                },
-            }
-        }
-        index
+    fn skip(&self, index: NodeId) -> NodeId {
+        skip(self.graph, index)
     }
+}
+
+/// Follows jumps which do nothing else.
+fn skip(graph: &Graph, mut index: NodeId) -> NodeId {
+    for _ in 0..20 {
+        match &graph.nodes[index] {
+            node if !node.statements.is_empty() => break,
+            node => match node.end {
+                End::Jump(next) if graph.nodes[next].scope == node.scope => index = next,
+                _ => break,
+            },
+        }
+    }
+    index
 }
 
 /// The number which has to be added to the cases if something is calculated with the value first
@@ -183,7 +188,90 @@ fn compared(condition: &Expr) -> Option<(VarId, bool)> {
     }
 }
 
+/// Native compilers join the comparisons of all texts which lead to the same code: every case of the hash only chooses the text.
+/// This gives every case its own comparison again.
+fn split_comparisons(graph: &mut Graph) {
+    let subjects: HashSet<VarId> = graph
+        .nodes
+        .iter()
+        .flat_map(|n| &n.statements)
+        .filter_map(|s| if let Expr::Variable(text) = is_hash(variable_assignment(s)?.1)? { Some(*text) } else { None })
+        .collect();
+    if subjects.is_empty() {
+        return;
+    }
+    // The results of the comparisons are not used by anything but the branches.
+    let mut uses: HashMap<VarId, u32> = HashMap::new();
+    for node in &graph.nodes {
+        let mut count = |v: VarId| *uses.entry(v).or_default() += 1;
+        node.statements.iter().for_each(|s| visit_variables(s, &mut count));
+        if let Some(value) = node.end.expression() {
+            visit_expression(value, &mut |part| {
+                if let Expr::Variable(v) = part {
+                    count(*v)
+                }
+            });
+        }
+    }
+    for node in &mut graph.nodes {
+        if let (Some((variable, value)), End::Branch(condition, ..)) = (node.statements.last().and_then(variable_assignment), &mut node.end)
+            && matches!(value, Expr::Binary(BinaryOp::Equal | BinaryOp::NotEqual, a, _) if subjects.iter().any(|s| is_subject(a, *s)))
+            && count_in_expression(condition, variable) == 1
+            && uses.get(&variable) == Some(&2)
+        {
+            replace_variable(condition, variable, value);
+            node.statements.pop();
+        }
+    }
+    let is_reachable = graph.is_reachable();
+    // The nodes with comparisons, and the variables which have the texts
+    let mut found: Vec<(NodeId, VarId)> = Vec::new();
+    for (index, node) in graph.nodes.iter().enumerate().filter(|(n, node)| is_reachable[*n] && node.statements.is_empty()) {
+        let End::Branch(condition, ..) = &node.end else { continue };
+        let mut inner = condition;
+        while let Expr::Unary(UnaryOp::Not, value) = inner {
+            inner = value;
+        }
+        if let Expr::Binary(BinaryOp::Equal | BinaryOp::NotEqual, a, b) = inner
+            && let (Expr::Variable(subject), Expr::Variable(text)) = (&**a, &**b)
+            && subjects.contains(subject)
+            && !subjects.contains(text)
+        {
+            found.push((index, *text));
+        }
+    }
+    for (comparison, text) in found {
+        let End::Branch(condition, yes, no) = graph.nodes[comparison].end.clone() else { continue };
+        let mut uses = 0;
+        let mut choices: Vec<(NodeId, Expr)> = Vec::new();
+        let mut is_only = true;
+        for (index, node) in graph.nodes.iter().enumerate().filter(|(n, _)| is_reachable[*n]) {
+            uses += count_in(&node.statements, text);
+            uses += node.end.expression().map_or(0, |value| count_in_expression(value, text));
+            let leads_here = node.end.targets().into_iter().any(|target| skip(graph, target) == comparison);
+            match (node.statements.last().and_then(variable_assignment), &node.end) {
+                (Some((variable, value @ Expr::Constant(Constant::String(_)))), End::Jump(_)) if leads_here && variable == text => {
+                    choices.push((index, value.clone()));
+                }
+                // Another way without a text of its own
+                _ => is_only &= !leads_here || node.statements.is_empty() && matches!(node.end, End::Jump(_)),
+            }
+        }
+        if !is_only || choices.len() < 2 || uses as usize != choices.len() + 1 {
+            continue;
+        }
+        for (index, value) in choices {
+            let mut condition = condition.clone();
+            replace_variable(&mut condition, text, &value);
+            let node = &mut graph.nodes[index];
+            node.statements.pop();
+            node.end = End::Branch(condition, yes, no);
+        }
+    }
+}
+
 pub fn restore_switches(graph: &mut Graph) {
+    split_comparisons(graph);
     let mut is_used = vec![false; graph.nodes.len()];
     let mut order: Vec<NodeId> = (0..graph.nodes.len()).collect();
     order.sort_by_key(|&n| graph.nodes[n].offset);
@@ -240,5 +328,58 @@ pub fn restore_switches(graph: &mut Graph) {
         let node = &mut graph.nodes[index];
         node.statements.truncate(start);
         node.end = End::Switch(Expr::Variable(subject), cases, other);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::stack::Node;
+    use super::*;
+
+    fn binary(op: BinaryOp, variable: VarId, other: Expr) -> Expr {
+        Expr::Binary(op, Box::new(Expr::Variable(variable)), Box::new(other))
+    }
+
+    fn text(value: &str) -> Expr {
+        Expr::Constant(Constant::String(value.into()))
+    }
+
+    #[test]
+    fn joined_comparisons_of_texts_are_split() {
+        // 0 is the text, 1 its hash, 2 the chosen text and 3 the result of the comparison.
+        let assign = |variable: VarId, value: Expr| Stmt::Expr(Expr::Assign(None, Box::new(Expr::Variable(variable)), Box::new(value)));
+        let node = |statements: Vec<Stmt>, end: End| Node { statements, end, offset: 0, scope: 0 };
+        let method = MethodRef {
+            owner: Type::STRING,
+            name: "ComputeStringHash".into(),
+            id: None,
+            arguments: Vec::new(),
+            parameters: vec![Type::STRING],
+            result: Type::Primitive(Primitive::U32),
+            is_static: true,
+            is_inferred: false,
+        };
+        let hash = Expr::Call(None, method.into(), vec![Expr::Variable(0)]);
+        let mut graph = Graph {
+            nodes: vec![
+                node(vec![assign(1, hash)], End::Branch(binary(BinaryOp::Equal, 1, Expr::int(77)), 1, 2)),
+                node(vec![assign(2, text("life"))], End::Jump(4)),
+                node(vec![], End::Branch(binary(BinaryOp::Equal, 1, Expr::int(88)), 3, 6)),
+                node(vec![assign(2, text("heart"))], End::Jump(4)),
+                node(
+                    vec![assign(3, binary(BinaryOp::Equal, 0, Expr::Variable(2)))],
+                    End::Branch(Expr::Unary(UnaryOp::Not, Box::new(Expr::Variable(3))), 6, 5),
+                ),
+                node(vec![], End::Return(Some(Expr::int(1)))),
+                node(vec![], End::Return(Some(Expr::int(0)))),
+            ],
+            scopes: vec![0],
+            notes: Vec::new(),
+        };
+        restore_switches(&mut graph);
+        let End::Switch(value, cases, other) = &graph.nodes[0].end else { panic!("{:?}", graph.nodes[0].end) };
+        let mut cases = cases.clone();
+        cases.sort_by_key(|(label, _)| format!("{label:?}"));
+        assert_eq!((value, cases, *other), (&Expr::Variable(0), vec![(text("heart"), 5), (text("life"), 5)], 6));
     }
 }

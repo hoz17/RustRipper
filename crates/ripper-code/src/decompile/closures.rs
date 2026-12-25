@@ -6,6 +6,7 @@ use std::sync::Arc;
 use super::Decompiler;
 use super::flow::variable_assignment;
 use super::machines::original_name;
+use super::stack::is_pure;
 use super::tree::*;
 use super::types::Context;
 use crate::ast::*;
@@ -56,6 +57,26 @@ impl<'a, 'b> Closures<'a, 'b> {
             block.push(Stmt::LocalFunction(function));
         }
         self.remove_objects(block);
+        self.remove_unused_objects(block);
+    }
+
+    /// Objects which are only copied to themselves are what is left of a condition around their creation.
+    fn remove_unused_objects(&self, block: &mut Block) {
+        let is_object = |v: VarId| is_closure(self.context.code, &self.context.variable_type(v));
+        let mut own: HashMap<VarId, u32> = HashMap::new();
+        transform_lists(block, &mut |list| {
+            for (variable, value) in list.iter().filter_map(variable_assignment).filter(|(v, value)| is_object(*v) && is_pure(value)) {
+                *own.entry(variable).or_default() += 1 + count_in_expression(value, variable);
+            }
+        });
+        if own.is_empty() {
+            return;
+        }
+        let totals = count_variables(block, self.context.variables.len());
+        own.retain(|variable, count| totals[*variable as usize] == *count);
+        transform_lists(block, &mut |list| {
+            list.retain(|s| !variable_assignment(s).is_some_and(|(v, _)| own.contains_key(&v)));
+        });
     }
 
     fn expand(&mut self, block: &mut Block) {

@@ -427,6 +427,7 @@ mod tests {
                 node(vec![], number(3)),
             ],
             scopes: vec![0],
+            notes: Vec::new(),
         };
         assert!(follow_numbers(&mut graph, 2, 0));
         let result = |mut index: NodeId| {
@@ -453,6 +454,7 @@ mod tests {
                 node(vec![], End::Return(None)),
             ],
             scopes: vec![0],
+            notes: Vec::new(),
         };
         assert!(follow_numbers(&mut graph, 3, 0));
         let End::Switch(_, cases, other) = &graph.nodes[3].end else { panic!() };
@@ -475,6 +477,7 @@ mod tests {
                 node(vec![], number(0)),
             ],
             scopes: vec![0],
+            notes: Vec::new(),
         };
         assert!(!follow_numbers(&mut graph, 2, 0));
     }
