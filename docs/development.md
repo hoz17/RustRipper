@@ -42,6 +42,7 @@ The examples are tools for looking at a game: `cargo run --release -p <crate> --
 | `ripper-core` | `show`, `tree`, `type_trees` | The values of objects and the fields of classes |
 | `ripper-core` | `textures`, `sounds`, `meshes`, `models` | Converts all assets of a kind and reports errors |
 | `ripper-core` | `export` | Exports a project without scripts |
+| `ripper-code` | `interfaces <game> <folder>` | Draws all user interfaces into images |
 | `ripper-code` | `decompile <game>` | How many methods can be read, and the reasons for the others |
 | `ripper-code` | `decompile <game> <Namespace.Type>…` | The C# code of types |
 | `ripper-code` | `types`, `scripts`, `script_fields` | The types of a game and the stored fields of its scripts |

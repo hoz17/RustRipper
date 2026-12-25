@@ -79,6 +79,17 @@ Texts for the user are written in both languages where they are used: `words.pic
 
 Their sources and licenses are in [THIRD_PARTY.md](../THIRD_PARTY.md).
 
+## User interfaces
+
+`ripper_core::interface::draw` draws the canvases of a prefab or scene into an image, without a graphics card:
+
+1. `interface/mod.rs` reads the components. They are recognized by their fields and not by their names, because many games have classes of their own which are based on `Image` or `TextMeshProUGUI`.
+2. `interface/layout.rs` finds the place of each element, as `RectTransform` and the layout groups of Unity do. All widths are known before the heights, because the height of a text depends on its width.
+3. `interface/text.rs` arranges texts. The letters come from the images of TextMesh Pro fonts, in which each pixel has the distance to the edge, or from the outlines in font files.
+4. `interface/paint.rs` draws rectangles and shapes with soft edges, inside of the masks.
+
+If the result is empty, everything with an alpha or a scale of zero is shown and it is drawn again, because many screens are invisible until their first animation. The example `interfaces` draws all interfaces of a game.
+
 ## Shaders
 
 `ripper_shader::lab::write` writes the text of a shader. For the programs of a pass, these steps follow each other:

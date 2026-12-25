@@ -1,6 +1,6 @@
 # Status
 
-State of 2026-12-25, version 0.0.5. Change this file together with the code.
+State of 2026-12-26, version 0.0.6. Change this file together with the code.
 
 ## What works
 
@@ -15,7 +15,7 @@ State of 2026-12-25, version 0.0.5. Change this file together with the code.
 | Shaders with programs for Vulkan, OpenGL, Direct3D 11 or Metal | Readable HLSL. Each pass has one variant for each keyword, or all of them. All of them compile in the editor of Unity 6 |
 | Shaders of iOS games which were compiled by the tools of Apple | Only a skeleton with the properties. This has not been seen in a game yet |
 | Animation clips and controllers | Written in the format of the editor. They match the original files of a project, but were not opened in the editor yet |
-| Prefabs of user interfaces | Exported, but not shown in the 3D view |
+| User interfaces with a canvas | Drawn as an image in the app. Particles, UI Toolkit and shaders of the game are missing |
 
 ## Measurements
 
@@ -24,9 +24,9 @@ Measured with one game of each kind, so other games can give other results.
 | | Mono, Unity 6000.3 | IL2CPP ARM64, Unity 6000.3 |
 |---|---|---|
 | Methods with code | 220 229 | 130 939 |
-| Read without gaps | 220 224 | 117 377 (89.6 %) |
-| The same for the code of the game itself | all | 7 324 of 7 444 (98.4 %) |
-| Compile errors | 195 in 6 171 files | 40 in 798 files of the game itself |
+| Read without gaps | 220 224 | 117 776 (89.9 %) |
+| The same for the code of the game itself | all | 7 371 of 7 444 (99.0 %) |
+| Compile errors | 195 in 6 171 files | 23 in 798 files of the game itself |
 
 Shaders of two Android games with programs for Vulkan, and of two Windows games with programs for Direct3D 11:
 
@@ -46,7 +46,7 @@ Of the 1 866 programs for OpenGL in the Android games, 1 846 can be read. The fi
 
 For Metal, there was no game to try. Instead, Unity 6 built 148 shaders and materials for iOS and for Android. All 360 passes with 2 041 variants can be read, and the HLSL compiles in the editor. With the same inputs, 4 582 of 4 592 programs give the same results as the ones for Vulkan. The others compare depths in another way for Metal, or their outputs could not be matched. Unity for macOS may store Metal programs in the compiled form of Apple, which cannot be read.
 
-The scripts of the game itself are compiled against the assemblies of the original project. 7 of the 40 errors come from these assemblies and not from the scripts. Numbers in this file before version 0.0.5 were measured with made-up assemblies and are much higher.
+The scripts of the game itself are compiled against the assemblies of the original project. 7 of the 23 errors come from these assemblies and not from the scripts. Numbers in this file before version 0.0.5 were measured with made-up assemblies and are much higher.
 
 Of the 13 375 calls which the original code of the game has in the compared methods, 13 131 are in the exported scripts. Most of the others are in code which the compiler changed. 17 methods miss calls without a note about it.
 
@@ -79,6 +79,14 @@ Unity 2021.3 (IL2CPP, x64) was only tried for reading assets and declarations. P
 
 - Lighting data and materials which come with Unity are not always connected to the ones of the editor.
 
+## User interfaces
+
+Of the 515 prefabs and scenes with interfaces in three games, 461 are drawn. The others contain nothing which can be seen, as far as checked: empty texts, masks, particles, or images which the game sets later. Several screens of one game were compared with pictures of the running game by eye. Places, sizes, fonts and outlines of texts agree, except for what scripts change.
+
+- Texts use the fonts of the game. If a letter is in none of them, a font of the system is used.
+- Kerning, justified text and rare tags of TextMesh Pro are ignored.
+- The size of the screen is the one which most canvases of the game are made for.
+
 ## Animations
 
 Checked with three games:
@@ -93,4 +101,4 @@ Checked with three games:
 
 1. IL2CPP: the problems above, in the order of how many errors they cause, then unit tests for `arm64`
 2. Shaders: geometry programs, and a real game for iOS to try
-3. A preview for user interfaces and for animations
+3. A preview for animations

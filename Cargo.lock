@@ -2117,7 +2117,7 @@ dependencies = [
 
 [[package]]
 name = "ripper-code"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "rayon",
  "ripper-core",
@@ -2126,7 +2126,7 @@ dependencies = [
 
 [[package]]
 name = "ripper-core"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "crc32fast",
  "flate2",
@@ -2144,7 +2144,7 @@ dependencies = [
 
 [[package]]
 name = "ripper-io"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "brotli",
  "bytes",
@@ -2159,7 +2159,7 @@ dependencies = [
 
 [[package]]
 name = "ripper-shader"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "lz4_flex",
  "rayon",
@@ -2226,7 +2226,7 @@ dependencies = [
 
 [[package]]
 name = "rustripper"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "eframe",
  "egui_kittest",
