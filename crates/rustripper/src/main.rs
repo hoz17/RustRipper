@@ -12,6 +12,7 @@ mod screenshots;
 mod settings_window;
 mod theme;
 mod tree;
+mod update;
 #[cfg(windows)]
 mod video_reader;
 mod viewer;

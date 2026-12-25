@@ -12,6 +12,7 @@ use crate::icons;
 use crate::language::Words;
 use crate::preferences::{self, CODE_SIZES, KINDS, Preferences};
 use crate::theme::Palette;
+use crate::update::{REPOSITORY, State, Updater, Version};
 
 pub struct SettingsWindow {
     page: Page,
@@ -27,6 +28,7 @@ pub enum Page {
     Viewing,
     Opening,
     Exporting,
+    Updates,
     About,
 }
 
@@ -37,10 +39,12 @@ pub enum Outcome {
     Close,
     /// The game has to be opened again to use the new choices.
     OpenAgain,
+    /// The program has to start again to use the new version.
+    Restart,
 }
 
 impl Page {
-    pub const ALL: [Self; 5] = [Self::General, Self::Viewing, Self::Opening, Self::Exporting, Self::About];
+    pub const ALL: [Self; 6] = [Self::General, Self::Viewing, Self::Opening, Self::Exporting, Self::Updates, Self::About];
 
     fn name(self, words: Words) -> &'static str {
         match self {
@@ -48,13 +52,13 @@ impl Page {
             Self::Viewing => words.pick("Viewing files", "Xem file"),
             Self::Opening => words.pick("Opening games", "Mở game"),
             Self::Exporting => words.pick("Exporting", "Xuất file"),
+            Self::Updates => words.pick("Updates", "Cập nhật"),
             Self::About => words.pick("About", "Giới thiệu"),
         }
     }
 }
 
 const SIZE: egui::Vec2 = vec2(780.0, 520.0);
-const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
 
 impl SettingsWindow {
     pub fn new(page: Page, preferences: &Preferences) -> Self {
@@ -63,7 +67,14 @@ impl SettingsWindow {
     }
 
     /// Shows the window. `used` are the choices with which the shown game was opened.
-    pub fn show(&mut self, ctx: &egui::Context, preferences: &mut Preferences, used: Option<&OpenOptions>, palette: &Palette) -> Outcome {
+    pub fn show(
+        &mut self,
+        ctx: &egui::Context,
+        preferences: &mut Preferences,
+        updater: &mut Updater,
+        used: Option<&OpenOptions>,
+        palette: &Palette,
+    ) -> Outcome {
         let mut outcome = Outcome::Stay;
         let frame = egui::Frame::popup(&ctx.global_style()).inner_margin(0);
         let response = Modal::new(Id::unique("settings")).frame(frame).show(ctx, |ui| {
@@ -74,7 +85,7 @@ impl SettingsWindow {
             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
             ui.horizontal_top(|ui| {
                 self.show_pages(ui, preferences, palette, size.y);
-                ui.vertical(|ui| outcome = self.show_page(ui, preferences, used, palette));
+                ui.vertical(|ui| outcome = self.show_page(ui, preferences, updater, used, palette));
             });
         });
         if response.should_close() && outcome == Outcome::Stay { Outcome::Close } else { outcome }
@@ -120,7 +131,14 @@ impl SettingsWindow {
         });
     }
 
-    fn show_page(&mut self, ui: &mut Ui, preferences: &mut Preferences, used: Option<&OpenOptions>, palette: &Palette) -> Outcome {
+    fn show_page(
+        &mut self,
+        ui: &mut Ui,
+        preferences: &mut Preferences,
+        updater: &mut Updater,
+        used: Option<&OpenOptions>,
+        palette: &Palette,
+    ) -> Outcome {
         let words = preferences.words;
         let mut outcome = Outcome::Stay;
         let margin = egui::Margin { left: 22, right: 14, top: 12, bottom: 12 };
@@ -145,6 +163,7 @@ impl SettingsWindow {
                     Page::Viewing => show_viewing(&mut rows, preferences),
                     Page::Opening => self.show_opening(&mut rows, preferences),
                     Page::Exporting => show_exporting(&mut rows, preferences),
+                    Page::Updates => outcome = show_updates(&mut rows, preferences, updater).unwrap_or(outcome),
                     Page::About => show_about(&mut rows),
                 }
             });
@@ -258,7 +277,7 @@ fn show_general(rows: &mut Rows, preferences: &mut Preferences) {
         |count, words| if count == 0 { format!("{} ({cores})", words.pick("All", "Tất cả")) } else { count.to_string() },
     );
     let (words, recent) = (rows.words, &mut preferences.recent);
-    rows.row(["Recent games", "Game gần đây"], [""; 2], |ui| {
+    rows.action(["Recent games", "Game gần đây"], [""; 2], |ui| {
         let button = Button::new(words.pick("Clear the list", "Xóa danh sách"));
         let response = ui.add_enabled(!recent.is_empty(), button);
         if response.clicked() {
@@ -385,10 +404,86 @@ fn show_kind(ui: &mut Ui, kind: FileKind, excluded: &mut Vec<FileKind>, words: W
     });
 }
 
+fn show_updates(rows: &mut Rows, preferences: &mut Preferences, updater: &mut Updater) -> Option<Outcome> {
+    let (words, palette) = (rows.words, rows.palette);
+    rows.toggle(
+        ["Check when the program opens", "Kiểm tra khi mở app"],
+        [
+            "Asks GitHub once. A new version is only downloaded when you click, and nothing runs after the window is closed.",
+            "Hỏi GitHub một lần. Bản mới chỉ được tải khi bạn bấm, và không có gì chạy sau khi đóng cửa sổ.",
+        ],
+        &mut preferences.checks_updates,
+    );
+    let megabytes = |size: u64| format!("{:.1} MB", size as f64 / 1e6);
+    let status = match &updater.state {
+        State::Unknown => String::new(),
+        State::Checking => words.pick("Checking…", "Đang kiểm tra…").to_owned(),
+        State::Newest => words.pick("This is the newest version.", "Đây là bản mới nhất.").to_owned(),
+        State::Available(new) => {
+            format!("{} {} ({})", words.pick("There is a new version:", "Có bản mới:"), new.version, megabytes(new.size))
+        }
+        State::Loading(new) => {
+            let loaded = megabytes((new.size as f64 * f64::from(updater.part_loaded())) as u64);
+            format!("{} {}: {loaded} / {}", words.pick("Downloading", "Đang tải"), new.version, megabytes(new.size))
+        }
+        State::Installed(version) => match words {
+            Words::English => format!("Version {version} is installed. It is used after the program has started again."),
+            Words::Vietnamese => format!("Đã cài bản {version}. Khởi động lại app để dùng."),
+        },
+        State::Failed(error) => error.clone(),
+    };
+    let name = [format!("Version {}", Version::current()), format!("Phiên bản {}", Version::current())];
+    let mut outcome = None;
+    rows.action([&name[0], &name[1]], [&status; 2], |ui| {
+        let ctx = ui.ctx().clone();
+        let main = |text| Button::new(RichText::new(text).color(egui::Color32::WHITE)).fill(palette.accent);
+        match &updater.state {
+            State::Checking => ui.spinner(),
+            State::Available(_) => {
+                let response = ui.add(main(words.pick("Update", "Cập nhật")));
+                if response.clicked() {
+                    updater.download(&ctx);
+                }
+                response
+            }
+            State::Loading(_) => {
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+                let response = ui.button(words.pick("Cancel", "Hủy"));
+                ui.add(egui::ProgressBar::new(updater.part_loaded()).desired_width(110.0).fill(palette.accent));
+                if response.clicked() {
+                    updater.cancel();
+                }
+                response
+            }
+            State::Installed(_) => {
+                let response = ui.add(main(words.pick("Start again", "Khởi động lại")));
+                if response.clicked() {
+                    outcome = Some(Outcome::Restart);
+                }
+                response
+            }
+            State::Unknown | State::Newest | State::Failed(_) => {
+                let response = ui.button(words.pick("Check now", "Kiểm tra ngay"));
+                if response.clicked() {
+                    updater.check(&ctx);
+                }
+                response
+            }
+        }
+    });
+    if let State::Available(new) | State::Loading(new) = &updater.state
+        && !new.notes.is_empty()
+    {
+        rows.title(["What is new", "Có gì mới"]);
+        rows.ui.add(egui::Label::new(RichText::new(&new.notes).color(palette.text)).wrap());
+    }
+    outcome
+}
+
 fn show_about(rows: &mut Rows) {
     let words = rows.words;
     rows.row(["RustRipper", "RustRipper"], ["GPL v3", "GPL v3"], |ui| ui.label(env!("CARGO_PKG_VERSION")));
-    rows.row(["Source code and new versions", "Mã nguồn và bản mới"], [REPOSITORY; 2], |ui| {
+    rows.action(["Source code and all versions", "Mã nguồn và mọi phiên bản"], [REPOSITORY; 2], |ui| {
         let response = ui.button(words.pick("Open the page", "Mở trang"));
         if response.clicked() {
             ui.ctx().open_url(egui::OpenUrl::new_tab(REPOSITORY));
@@ -397,7 +492,7 @@ fn show_about(rows: &mut Rows) {
     });
     if let Some(folder) = preferences::folder() {
         let path = folder.display().to_string();
-        rows.row(["Saved settings", "File cài đặt"], [&path; 2], |ui| {
+        rows.action(["Saved settings", "File cài đặt"], [&path; 2], |ui| {
             let response = ui.button(words.pick("Open the folder", "Mở thư mục"));
             if response.clicked() {
                 open_folder(&folder);
@@ -423,7 +518,17 @@ impl Rows<'_, '_> {
         self.ui.add_space(2.0);
     }
 
+    /// A line with a control which has no text of its own, and is called like the line
     fn row(&mut self, name: [&str; 2], description: [&str; 2], add: impl FnOnce(&mut Ui) -> Response) {
+        self.line(name, description, |ui, label| add(ui).labelled_by(label));
+    }
+
+    /// A line with a button, whose text says what it does
+    fn action(&mut self, name: [&str; 2], description: [&str; 2], add: impl FnOnce(&mut Ui) -> Response) {
+        self.line(name, description, |ui, _| add(ui));
+    }
+
+    fn line(&mut self, name: [&str; 2], description: [&str; 2], add: impl FnOnce(&mut Ui, Id) -> Response) {
         let (name, description) = (self.words.pick(name[0], name[1]), self.words.pick(description[0], description[1]));
         self.ui.add_space(7.0);
         self.ui.horizontal(|ui| {
@@ -442,7 +547,7 @@ impl Rows<'_, '_> {
             // Programs which read the screen to the user need to know what the control is for.
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                add(ui).labelled_by(label.inner)
+                add(ui, label.inner)
             });
         });
         self.ui.add_space(7.0);
@@ -509,19 +614,20 @@ mod tests {
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
 
-    struct State {
+    struct Shown {
         window: SettingsWindow,
         preferences: Preferences,
+        updater: Updater,
         used: OpenOptions,
         outcome: Outcome,
     }
 
-    fn open(page: Page, words: Words) -> Harness<'static, State> {
+    fn open(page: Page, words: Words) -> Harness<'static, Shown> {
         let preferences = Preferences { words, recent: vec![vec!["game".into()]], ..Default::default() };
         let window = SettingsWindow::new(page, &preferences);
-        let state = State { window, preferences, used: OpenOptions::default(), outcome: Outcome::Stay };
-        let show = |ui: &mut Ui, state: &mut State| {
-            let outcome = state.window.show(ui.ctx(), &mut state.preferences, Some(&state.used), &crate::theme::DARK);
+        let state = Shown { window, preferences, updater: Updater::new(), used: OpenOptions::default(), outcome: Outcome::Stay };
+        let show = |ui: &mut Ui, state: &mut Shown| {
+            let outcome = state.window.show(ui.ctx(), &mut state.preferences, &mut state.updater, Some(&state.used), &crate::theme::DARK);
             if outcome != Outcome::Stay {
                 state.outcome = outcome;
             }
@@ -531,7 +637,7 @@ mod tests {
         harness
     }
 
-    fn click(harness: &mut Harness<State>, role: Role, label: &str) {
+    fn click(harness: &mut Harness<Shown>, role: Role, label: &str) {
         harness.get_by_role_and_label(role, label).scroll_to_me();
         harness.run();
         harness.get_by_role_and_label(role, label).click();
@@ -539,7 +645,7 @@ mod tests {
     }
 
     /// Opens a list and chooses an entry.
-    fn choose(harness: &mut Harness<State>, list: &str, entry: &str) {
+    fn choose(harness: &mut Harness<Shown>, list: &str, entry: &str) {
         click(harness, Role::ComboBox, list);
         click(harness, Role::Button, entry);
     }
@@ -605,5 +711,24 @@ mod tests {
         click(&mut harness, Role::Button, "Click again to restore");
         assert!(harness.state().preferences.view.has_line_numbers);
         assert_eq!(harness.state().preferences.recent.len(), 1);
+    }
+
+    #[test]
+    fn updates_need_a_click() {
+        let mut harness = open(Page::Updates, Words::English);
+        assert!(harness.state().preferences.checks_updates);
+        // Showing the page does not ask for anything.
+        assert!(matches!(harness.state().updater.state, State::Unknown));
+        click(&mut harness, Role::Switch, "Check when the program opens");
+        assert!(!harness.state().preferences.checks_updates);
+        harness.state_mut().updater.state = State::Available(crate::update::Release::example());
+        harness.run();
+        harness.get_by_label_contains("There is a new version: 9.8.7 (12.3 MB)");
+        harness.get_by_label("Everything is new.");
+        harness.get_by_role_and_label(Role::Button, "Update");
+        harness.state_mut().updater.state = State::Installed("9.8.7".parse().unwrap());
+        harness.run();
+        click(&mut harness, Role::Button, "Start again");
+        assert_eq!(harness.state().outcome, Outcome::Restart);
     }
 }

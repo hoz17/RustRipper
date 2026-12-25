@@ -61,6 +61,7 @@ The gear at the top right or Ctrl+, opens the settings. Every change is used at 
 | Viewing files | Size of the letters in code, line numbers, playing sounds and videos when they are selected, repeating, volume, grid of 3D models |
 | Opening games | How much of the scripts is created, folders for assets of bundles, Unity version for files which do not contain it |
 | Exporting | Formats of textures and sounds, `.meta` files, additional images of sprites and models of meshes, folder, kinds of files which are selected at first |
+| Updates | Whether the program looks for a new version when it opens, a button to look now, and one to install it |
 | About | Version, source code, folder with the saved settings |
 
 The choices for **opening games** decide what the project contains, so they are used the next time a game is opened. If a game is open, the page has a button to open it again.
@@ -70,6 +71,12 @@ The choices for **opening games** decide what the project contains, so they are 
 | With code | The code of methods is decompiled |
 | Declarations only | Types and members without the code of methods. Unity can still assign the scripts to objects. |
 | No scripts | Scenes and prefabs keep the references, but the scripts are missing in Unity |
+
+### Updates
+
+When the program opens, it asks GitHub once whether there is a new version. If there is one, a button appears at the top right. The new version is only downloaded after a click on **Update**. Then its SHA-256 hash is compared with the one on GitHub, and the files of the program are replaced. The program does not start again on its own, and nothing runs after the window is closed.
+
+Without **Check when the program opens**, the program does not use the network unless you click on **Check now**. It only sends its name, and nothing about the computer or your games.
 
 The settings are in `%APPDATA%\RustRipper\settings.json`. The command line does not use them, it has options instead.
 
@@ -87,7 +94,7 @@ The folder gets the structure of a Unity project: `Assets`, `Packages` and `Proj
 | Videos, fonts, texts | The original data |
 | Meshes, materials, prefabs, scenes, other assets | The text format of Unity |
 | Scripts | C# with an `.asmdef` file for each assembly |
-| Shaders | A skeleton with the properties, without the programs |
+| Shaders | Decompiled HLSL if the game has Vulkan programs, as most Android games do. Otherwise a skeleton with the properties |
 
 The settings have two choices for other programs than Unity: each sprite as a PNG image, and each mesh as an OBJ model. These files are in the folder `Extra` beside `Assets`, so Unity does not import them.
 
@@ -130,5 +137,6 @@ Scripts of Mono games come from .NET code and are close to the original. Scripts
 | Windows warns at the first start | The program is not signed. |
 | "the metadata is encrypted or damaged" | The game protects its code. Only the assets can be read. |
 | "the game has no code which can be read" | The program or `global-metadata.dat` is missing. Split games have them in different APK files: open all of them. |
-| Objects look wrong in Unity | Only the skeleton of shaders is written, see [status.md](status.md). |
+| Objects look wrong in Unity | Not all shaders can be decompiled, see [status.md](status.md). |
+| "The files … cannot be replaced" during an update | The folder of the program is protected, for example in `Program Files`. Move the program to another folder, or unpack the zip file there yourself. |
 | An exported project has compile errors | Expected for IL2CPP games at the moment, see [status.md](status.md). |

@@ -19,6 +19,8 @@ pub struct Preferences {
     pub zoom: f32,
     /// Whether the last game is opened when the program starts
     pub reopens_last: bool,
+    /// Whether the program asks for a new version when it starts
+    pub checks_updates: bool,
     /// How many threads open and export games. 0 means one for each core.
     pub threads: usize,
     pub recent: Vec<Vec<PathBuf>>,
@@ -80,6 +82,7 @@ impl Default for Preferences {
             is_dark: None,
             zoom: 1.0,
             reopens_last: false,
+            checks_updates: true,
             threads: 0,
             recent: Vec::new(),
             view: ViewOptions::default(),
@@ -140,6 +143,7 @@ impl Preferences {
         };
         read_number(&mut result.zoom, &value["zoom"], ZOOMS);
         read(&mut result.reopens_last, value["reopen_last"].as_bool());
+        read(&mut result.checks_updates, value["check_updates"].as_bool());
         read(&mut result.threads, value["threads"].as_u64().map(|count| count.min(256) as usize));
         read(&mut result.shows_exported, value["show_exported"].as_bool());
         let excluded = value["excluded"].as_array().into_iter().flatten().filter_map(Value::as_str);
@@ -174,6 +178,7 @@ impl Preferences {
             "dark": self.is_dark,
             "zoom": rounded(self.zoom),
             "reopen_last": self.reopens_last,
+            "check_updates": self.checks_updates,
             "threads": self.threads,
             "recent": self.recent,
             "view": {
@@ -245,6 +250,7 @@ mod tests {
             is_dark: Some(false),
             zoom: 1.1,
             reopens_last: true,
+            checks_updates: false,
             threads: 3,
             recent: vec![vec!["a".into(), "b".into()]],
             export_folder: Some("out".into()),

@@ -69,6 +69,7 @@ Bấm nút bánh răng ở góc trên bên phải, hoặc Ctrl+,. Mọi thay đ�
 | Xem file | Cỡ chữ của code, số dòng, tự phát âm thanh và video khi chọn, lặp lại, âm lượng, lưới của model 3D |
 | Mở game | Mức độ tạo script, thư mục cho asset của bundle, phiên bản Unity cho file không ghi phiên bản |
 | Xuất file | Định dạng texture và âm thanh, file `.meta`, xuất thêm sprite dạng PNG và mesh dạng OBJ, thư mục, các loại file được chọn sẵn |
+| Cập nhật | Bật tắt việc kiểm tra bản mới khi mở app, kiểm tra ngay, cài bản mới |
 | Giới thiệu | Phiên bản, mã nguồn, thư mục chứa file cài đặt |
 
 Trang **Mở game** quyết định project gồm những gì, nên chỉ áp dụng cho lần mở game tiếp theo. Nếu đang mở game, trang này có nút **Mở lại game**.
@@ -78,6 +79,12 @@ Trang **Mở game** quyết định project gồm những gì, nên chỉ áp d�
 | Có code | Decompile code của method |
 | Chỉ khai báo | Có class và thành viên, không có code. Unity vẫn gắn được script vào object. |
 | Không có script | Scene và prefab giữ nguyên tham chiếu, nhưng script sẽ bị báo thiếu trong Unity |
+
+### Cập nhật
+
+Khi bạn mở app, app hỏi GitHub một lần xem có bản mới không. Nếu có, góc trên bên phải hiện nút **Có bản mới**. Bản mới chỉ được tải khi bạn bấm **Cập nhật**, sau đó app đối chiếu mã SHA-256 rồi thay file chương trình. App không tự khởi động lại, và không có gì chạy sau khi bạn đóng cửa sổ.
+
+Tắt **Kiểm tra khi mở app** thì app không kết nối mạng, trừ khi bạn bấm **Kiểm tra ngay**. App chỉ gửi tên RustRipper, không gửi thông tin về máy hay game.
 
 File cài đặt là `%APPDATA%\RustRipper\settings.json`. Dòng lệnh không dùng file này mà có các tùy chọn riêng.
 
@@ -95,7 +102,7 @@ Thư mục xuất ra có cấu trúc của project Unity: `Assets`, `Packages`, 
 | Video, font, văn bản | Dữ liệu gốc |
 | Mesh, material, prefab, scene, asset khác | Định dạng văn bản của Unity |
 | Script | C#, mỗi assembly có một file `.asmdef` |
-| Shader | Chỉ có khung và các thuộc tính |
+| Shader | HLSL được decompile nếu game có chương trình Vulkan (đa số game Android). Các game khác chỉ có khung và các thuộc tính |
 
 Trong cài đặt có thể xuất thêm từng sprite dạng PNG và từng mesh dạng OBJ cho các phần mềm khác. Chúng nằm trong thư mục `Extra` cạnh `Assets`, nên Unity không import.
 
@@ -137,7 +144,8 @@ Script của game Mono lấy từ code .NET nên rất gần bản gốc. Script
 | Script của game Mono | Dùng được, còn ít lỗi compile |
 | Script của game IL2CPP ARM64 | Đọc được phần lớn, chưa hết lỗi |
 | Script của game IL2CPP khác | Chỉ có khai báo |
-| Shader | Chỉ có khung |
+| Shader có chương trình Vulkan | Đọc được, mỗi pass một biến thể. Chưa thử trong Unity Editor |
+| Shader chỉ có Direct3D, OpenGL, Metal | Chỉ có khung |
 | Animation | Có xuất ra, nhưng Unity Editor chưa dùng được |
 | Xem trước prefab giao diện (UI) | Chưa có |
 

@@ -37,7 +37,7 @@ impl eframe::App for Photographer {
                 && let Some(wanted) = self.wanted.get(self.next)
             {
                 let (path, tab) = wanted.rsplit_once('#').unwrap_or((wanted, "0"));
-                if !self.app.go_to(path, tab.parse().unwrap_or(0)) {
+                if !self.app.go_to(&ctx, path, tab.parse().unwrap_or(0)) {
                     println!("{path} is missing");
                 }
             }

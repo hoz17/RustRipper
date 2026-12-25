@@ -16,6 +16,7 @@ use crate::preferences::{KINDS, Preferences, ViewOptions};
 use crate::settings_window::{Outcome, Page, SettingsWindow};
 use crate::theme::{self, Palette};
 use crate::tree::{ROOT, Tree, TreeAction, TreeTexts, kind_counts};
+use crate::update::{self, Updater};
 use crate::viewer::FileView;
 use crate::viewer::audio::Speaker;
 
@@ -29,6 +30,7 @@ pub struct App {
     export: Option<ExportWindow>,
     settings: Option<SettingsWindow>,
     speaker: Speaker,
+    updater: Updater,
 }
 
 /// A game which is shown.
@@ -71,7 +73,11 @@ impl App {
             export: None,
             settings: None,
             speaker: Speaker::default(),
+            updater: Updater::new(),
         };
+        if app.preferences.checks_updates {
+            app.updater.check(ctx);
+        }
         if !paths.is_empty() {
             app.open(ctx, paths);
         }
@@ -96,9 +102,20 @@ impl App {
     }
 
     /// Selects a file or folder. An empty path means the whole project. `export` and `settings` open those windows, and
-    /// `filter` shows only one kind of files.
+    /// `filter` shows only one kind of files. `update` shows a version which does not exist, `download` installs a real one,
+    /// and `restart` starts it.
     #[cfg(feature = "screenshots")]
-    pub fn go_to(&mut self, path: &str, tab: usize) -> bool {
+    pub fn go_to(&mut self, ctx: &egui::Context, path: &str, tab: usize) -> bool {
+        match path {
+            "update" => self.updater.state = update::State::Available(update::Release::example()),
+            // These are the buttons for a real new version.
+            "download" => self.updater.download(ctx),
+            "restart" => self.restart(ctx),
+            _ => {}
+        }
+        if matches!(path, "update" | "download" | "restart") {
+            return true;
+        }
         if path == "settings" {
             self.settings = Some(SettingsWindow::new(Page::ALL[tab.min(Page::ALL.len() - 1)], &self.preferences));
             return true;
@@ -123,7 +140,7 @@ impl App {
 
     #[cfg(feature = "screenshots")]
     pub fn is_loading(&self) -> bool {
-        self.loading.is_some()
+        self.loading.is_some() || self.updater.is_waiting()
     }
 
     fn receive(&mut self) {
@@ -195,13 +212,26 @@ impl App {
         }
         if let Some(window) = &mut self.settings {
             let used = self.opened.as_ref().map(|opened| &opened.options);
-            let outcome = window.show(ctx, &mut self.preferences, used, palette);
+            let outcome = window.show(ctx, &mut self.preferences, &mut self.updater, used, palette);
             if outcome != Outcome::Stay {
                 self.settings = None;
             }
             if let (Outcome::OpenAgain, Some(opened)) = (outcome, &self.opened) {
                 self.open(ctx, opened.paths.clone());
             }
+            if outcome == Outcome::Restart {
+                self.restart(ctx);
+            }
+        }
+    }
+
+    /// Starts the new version with the same game, and closes this one.
+    fn restart(&mut self, ctx: &egui::Context) {
+        let paths = self.opened.as_ref().map(|opened| opened.paths.clone()).unwrap_or_default();
+        if self.updater.restart(&paths) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        } else {
+            self.show_settings(Page::Updates);
         }
     }
 
@@ -260,6 +290,17 @@ impl App {
                 let other = words.pick(Words::Vietnamese, Words::English);
                 if ui.button(words.pick("Tiếng Việt", "English")).clicked() {
                     self.preferences.words = other;
+                }
+                let text = match &self.updater.state {
+                    update::State::Available(new) => Some(format!("{} {}", words.pick("New version", "Có bản mới"), new.version)),
+                    update::State::Installed(_) => Some(words.pick("Start again to update", "Khởi động lại để cập nhật").to_owned()),
+                    _ => None,
+                };
+                if let Some(text) = text {
+                    let button = egui::Button::new(RichText::new(text).color(Color32::WHITE)).fill(palette.accent);
+                    if ui.add(button).clicked() {
+                        self.show_settings(Page::Updates);
+                    }
                 }
             });
         });
@@ -385,6 +426,7 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         let palette = theme::palette(&ctx);
         self.receive();
+        self.updater.receive();
         self.apply_preferences(&ctx);
         if self.settings.is_none() {
             self.handle_shortcuts(&ctx);
