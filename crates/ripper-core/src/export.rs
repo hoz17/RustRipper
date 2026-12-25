@@ -1,5 +1,6 @@
 //! Writes the files of a project into a folder.
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -9,7 +10,7 @@ use ripper_io::{Error, Result};
 
 use crate::options::ExportOptions;
 use crate::progress::Progress;
-use crate::project::{EXTRA_FOLDER, Output, Project};
+use crate::project::{EXTRA_FOLDER, FileKind, Output, Project};
 
 /// What happened during an export.
 #[derive(Default)]
@@ -44,8 +45,31 @@ pub fn export(project: &Project, files: &[usize], folder: &Path, options: &Expor
     });
     progress.check()?;
     let mut report = report.into_inner().unwrap();
+    write_late_scripts(project, files, folder, &mut report);
     report.failed.sort();
     Ok(report)
+}
+
+/// Replaces scripts which had to change because of others.
+fn write_late_scripts(project: &Project, files: &[usize], folder: &Path, report: &mut Report) {
+    let scripts = files.iter().map(|&i| &project.files[i]).filter(|f| f.kind == FileKind::Script);
+    let written: HashSet<&str> = scripts.map(|f| f.path.as_str()).collect();
+    if written.is_empty() {
+        return;
+    }
+    let all: HashSet<&str> = project.files.iter().map(|f| f.path.as_str()).collect();
+    for file in project.late_scripts() {
+        let parent = file.path.rsplit_once('/').map_or("", |(parent, _)| parent);
+        let is_near = |path: &&str| path.strip_prefix(parent).is_some_and(|rest| rest.starts_with('/'));
+        let is_new = !all.contains(file.path.as_str());
+        if !written.contains(file.path.as_str()) && !(is_new && written.iter().any(is_near)) {
+            continue;
+        }
+        match write(folder, &file.path, &file.data) {
+            Ok(()) => report.written += usize::from(is_new),
+            Err(error) => report.failed.push((file.path, error.to_string())),
+        }
+    }
 }
 
 fn write(folder: &Path, path: &str, data: &[u8]) -> Result<()> {

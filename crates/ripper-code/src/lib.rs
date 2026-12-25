@@ -12,6 +12,7 @@ pub mod load;
 pub mod metadata;
 pub mod model;
 pub mod names;
+pub mod needs;
 pub mod script_types;
 pub mod source;
 pub mod sources;

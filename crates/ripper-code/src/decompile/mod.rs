@@ -14,7 +14,7 @@ use crate::model::*;
 use crate::names::parameter_names;
 use crate::source::BodySource;
 
-mod access;
+pub(crate) mod access;
 mod closures;
 pub(crate) mod flow;
 mod handlers;
@@ -28,7 +28,7 @@ mod split;
 pub(crate) mod stack;
 mod structure;
 mod switches;
-mod tree;
+pub(crate) mod tree;
 pub(crate) mod types;
 mod variables;
 

@@ -76,6 +76,10 @@ pub trait ScriptSources: Send + Sync {
     fn source(&self, file: &ScriptFile) -> Result<String>;
     /// Other files which the scripts need: the paths below `Assets` and their content.
     fn extra_files(&self) -> Vec<(String, String)>;
+    /// The files which are different or new after all others were created, because these need members of other files.
+    fn late_files(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
 }
 
 /// A source file and the script which it is named after.
@@ -436,6 +440,12 @@ impl Project {
         text.push_str(crate::yaml::HEADER);
         parts.iter().for_each(|part| text.push_str(part));
         Ok(text)
+    }
+
+    /// Scripts which other ones have changed after they were created, and new ones. See [`ScriptSources::late_files`].
+    pub fn late_scripts(&self) -> Vec<Output> {
+        let files = self.scripts.as_deref().map(ScriptSources::late_files).unwrap_or_default();
+        files.into_iter().map(|(path, text)| Output { path: format!("Assets/{path}"), data: text.into() }).collect()
     }
 
     /// The content of a file and the extension if it is only known now.

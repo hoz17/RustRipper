@@ -1,5 +1,6 @@
 //! Writes the C# source code of types.
 
+use std::collections::HashSet;
 use std::fmt::Write;
 use std::sync::Arc;
 
@@ -7,6 +8,7 @@ use crate::ast::*;
 use crate::expression::{Writer, write_constant};
 use crate::model::*;
 use crate::names::{NameIndex, Scope, identifier, is_generated_name, own_parameter_count, parameter_names, short_name};
+use crate::needs::{AllNeeds, Member, Needs, nested_access, widen};
 
 /// Creates the bodies of methods.
 pub trait BodySource: Send + Sync {
@@ -53,15 +55,35 @@ struct TypeWriter<'a> {
     source: Option<&'a dyn BodySource>,
     /// The bodies of the types which were written before. The file is written twice.
     bodies: std::collections::HashMap<TypeId, Arc<TypeBodies>>,
+    /// Members which other files need although they are private
+    widened: HashSet<Member>,
 }
 
 /// The source code of a file with a type.
 pub fn write_type(code: &Code, index: &NameIndex, source: Option<&dyn BodySource>, id: TypeId) -> String {
+    write_type_for(code, index, source, id, &|_| false, &AllNeeds::default())
+}
+
+/// The source code of a file with a type in a project, which contains the source code of some assemblies.
+pub fn write_type_for(
+    code: &Code,
+    index: &NameIndex,
+    source: Option<&dyn BodySource>,
+    id: TypeId,
+    is_written: &dyn Fn(u32) -> bool,
+    needs: &AllNeeds,
+) -> String {
     let scope = Scope::new(code, index, id);
     let writer = Writer { scope, text: String::new(), indent: 0, variables: Vec::new() };
-    let mut writer = TypeWriter { writer, code, source, bodies: Default::default() };
+    let mut writer = TypeWriter { writer, code, source, bodies: Default::default(), widened: HashSet::new() };
     // All namespaces are only known after the first time.
-    for _ in 0..2 {
+    for is_last in [false, true] {
+        if is_last {
+            let mut own = Needs::new(code, is_written);
+            writer.bodies.iter().for_each(|(owner, bodies)| own.add(*owner, bodies));
+            needs.add(own);
+            writer.widened = needs.start(id);
+        }
         writer.writer.text.clear();
         writer.write_file(id);
     }
@@ -305,14 +327,12 @@ impl<'a> TypeWriter<'a> {
             self.write_flag_attribute("System.Runtime.InteropServices", "StructLayout(LayoutKind.Explicit)");
         }
         self.writer.start_line();
-        self.add(match definition.flags & type_flags::VISIBILITY {
-            type_flags::PUBLIC | type_flags::NESTED_PUBLIC => "public ",
-            type_flags::NESTED_PRIVATE => "private ",
-            type_flags::NESTED_FAMILY => "protected ",
-            type_flags::NESTED_FAMILY_AND_ASSEMBLY => "private protected ",
-            type_flags::NESTED_FAMILY_OR_ASSEMBLY => "protected internal ",
-            _ => "internal ",
-        });
+        let access = match definition.flags & type_flags::VISIBILITY {
+            type_flags::PUBLIC => method_flags::PUBLIC,
+            _ if self.widened.contains(&Member::Type(id)) => widen(nested_access(definition)),
+            _ => nested_access(definition),
+        };
+        self.add(access_keyword(access));
         self.writer.scope.types.push(id);
         self.writer.scope.is_head = true;
         match definition.kind {
@@ -432,7 +452,7 @@ impl<'a> TypeWriter<'a> {
                 continue;
             }
             separate(self, true);
-            self.write_field(field, bodies.fields.get(&(index as u32)));
+            self.write_field(id, index as u32, field, bodies.fields.get(&(index as u32)));
         }
         for property in &definition.properties {
             separate(self, true);
@@ -500,7 +520,7 @@ impl<'a> TypeWriter<'a> {
         }
     }
 
-    fn write_field(&mut self, field: &Field, value: Option<&MethodBody>) {
+    fn write_field(&mut self, owner: TypeId, index: u32, field: &Field, value: Option<&MethodBody>) {
         use field_flags::*;
         self.write_attributes(&field.attributes, "", false);
         if field.flags & NOT_SERIALIZED != 0 {
@@ -510,7 +530,8 @@ impl<'a> TypeWriter<'a> {
             self.write_flag_attribute("System.Runtime.InteropServices", &format!("FieldOffset({offset})"));
         }
         self.writer.start_line();
-        self.add(access_keyword(field.flags & ACCESS));
+        let is_widened = self.widened.contains(&Member::Field(owner, index));
+        self.add(access_keyword(if is_widened { widen(field.flags & ACCESS) } else { field.flags & ACCESS }));
         let is_constant = field.flags & CONSTANT != 0;
         if contains_pointer(&field.field_type) || value.is_some_and(|v| v.is_unsafe) {
             self.add("unsafe ");
@@ -568,13 +589,22 @@ impl<'a> TypeWriter<'a> {
         }
     }
 
+    fn method_access(&self, definition: &TypeDef, method: &Method) -> u16 {
+        let index = definition.methods.iter().position(|m| std::ptr::eq(m, method));
+        let id = self.writer.scope.types.last().zip(index).map(|(owner, index)| MethodId { owner: *owner, index: index as u32 });
+        match id {
+            Some(id) if self.widened.contains(&Member::Method(id)) => widen(access(method.flags)),
+            _ => access(method.flags),
+        }
+    }
+
     /// Writes the words before the type of a method, property or event.
     fn write_modifiers(&mut self, definition: &TypeDef, method: &Method, is_explicit: bool, is_unsafe: bool) {
         use method_flags::*;
         let flags = method.flags;
         let is_interface = definition.kind == Kind::Interface;
         if !is_explicit && !(is_interface && access(flags) == PUBLIC) {
-            self.add(access_keyword(access(flags)));
+            self.add(access_keyword(self.method_access(definition, method)));
         }
         if flags & STATIC != 0 {
             self.add("static ");
@@ -728,7 +758,7 @@ impl<'a> TypeWriter<'a> {
         let mut has_constraints = false;
         match &*method.name {
             ".ctor" => {
-                self.add(access_keyword(access(method.flags)));
+                self.add(access_keyword(self.method_access(definition, method)));
                 if is_unsafe || method.parameters.iter().any(|p| contains_pointer(&p.parameter_type)) {
                     self.add("unsafe ");
                 }
@@ -871,7 +901,7 @@ impl<'a> TypeWriter<'a> {
     fn write_property(&mut self, definition: &'a TypeDef, property: &Property, bodies: &TypeBodies) {
         let method = |index: Option<u32>| index.and_then(|i| definition.methods.get(i as usize).map(|m| (i, m)));
         let (getter, setter) = (method(property.getter), method(property.setter));
-        let Some((_, main)) = [getter, setter].into_iter().flatten().max_by_key(|(_, m)| access(m.flags)) else { return };
+        let Some((_, main)) = [getter, setter].into_iter().flatten().max_by_key(|(_, m)| self.method_access(definition, m)) else { return };
         let field_name = format!("<{}>k__BackingField", property.name);
         let field = definition.fields.iter().position(|f| *f.name == *field_name);
         self.write_attributes(&property.attributes, "", false);
@@ -919,7 +949,8 @@ impl<'a> TypeWriter<'a> {
         }
         for (keyword, accessor) in [("get", getter), ("set", setter)] {
             let Some((index, accessor)) = accessor else { continue };
-            let modifier = if access(accessor.flags) == access(main.flags) { "" } else { access_keyword(access(accessor.flags)) };
+            let own = self.method_access(definition, accessor);
+            let modifier = if own == self.method_access(definition, main) { "" } else { access_keyword(own) };
             if is_automatic {
                 let _ = write!(self.writer.text, " {modifier}{keyword};");
                 continue;
