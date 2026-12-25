@@ -52,7 +52,7 @@ fn is_break(block: &[Stmt]) -> bool {
 }
 
 /// The variable which is changed by a step of a loop, such as `i++`
-fn step_variable(value: &Expr) -> Option<VarId> {
+pub fn step_variable(value: &Expr) -> Option<VarId> {
     let target = match value {
         Expr::Increment(_, _, target) | Expr::Assign(_, target, _) => target,
         _ => return None,
@@ -165,15 +165,6 @@ impl Polisher<'_, '_> {
                     if catch.variable.is_none() && catch.exception == Some(Type::OBJECT) {
                         catch.exception = None;
                     }
-                }
-            }
-            // `if (a) { if (b) { … } }`
-            Stmt::If(condition, then, other) if other.is_empty() => {
-                if let [Stmt::If(_, _, inner_other)] = then.as_slice()
-                    && inner_other.is_empty()
-                    && false
-                {
-                    let _ = condition;
                 }
             }
             Stmt::Expr(value) => {

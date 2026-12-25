@@ -22,6 +22,7 @@ mod handlers;
 mod inlined;
 mod known;
 mod library;
+mod loops;
 pub mod machines;
 mod operators;
 mod pins;
@@ -260,6 +261,9 @@ impl Decompiler {
         closures::Closures::new(self, &mut context).run(&mut block);
         whole::join_fields(&context, &mut block);
         self.use_properties(&context, &mut block);
+        if matches!(self.source, Source::Arm64(_)) {
+            loops::restore_loops(&mut context, &mut block);
+        }
         polish::polish(&mut context, &mut block);
         if matches!(self.source, Source::Arm64(_)) {
             operators::restore_operators(&context, &mut block);

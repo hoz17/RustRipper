@@ -1410,7 +1410,15 @@ impl<'a> Lifter<'a, '_> {
                 continue;
             }
             let of = self.context.variable_type(join.variable);
-            copies.push((join.variable, self.context.coerce(source, &of)));
+            // Registers have the bits of numbers, not their values.
+            let bits = match (&of, &source) {
+                (Type::Primitive(to @ (Primitive::F32 | Primitive::F64)), Expr::Constant(number)) => {
+                    number.as_i64().and_then(|bits| super::structs::constant_of(bits, *to))
+                }
+                _ => None,
+            };
+            let source = bits.map_or_else(|| self.context.coerce(source, &of), Expr::Constant);
+            copies.push((join.variable, source));
         }
         // All variables get their values at the same time, so none may be read after it was changed.
         let mut result = Vec::new();
