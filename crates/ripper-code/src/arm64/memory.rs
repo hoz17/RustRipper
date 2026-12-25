@@ -662,7 +662,7 @@ impl Lifter<'_, '_> {
                 Err(error) => return Err(error),
             };
             let total = self.size_of(&region.of).ok_or_else(|| gap("a field of an unknown type"))?;
-            let count = (total - region.offset).min(size - done);
+            let count = total.checked_sub(region.offset).filter(|c| *c > 0).ok_or_else(|| gap("bytes behind a value"))?.min(size - done);
             let value = self.load_region(region, count)?;
             parts.push((done, count, value));
             done += count;
@@ -742,7 +742,7 @@ impl Lifter<'_, '_> {
                 Err(error) => return Err(error),
             };
             let total = self.size_of(&region.of).ok_or_else(|| gap("a field of an unknown type"))?;
-            let count = (total - region.offset).min(size - done);
+            let count = total.checked_sub(region.offset).filter(|c| *c > 0).ok_or_else(|| gap("bytes behind a value"))?.min(size - done);
             let part = if done == 0 && count == size { value.clone() } else { self.narrow(&value, done, count) };
             if part == Value::None {
                 return Err(gap("a stored value which is not known"));

@@ -93,6 +93,12 @@ impl Lifter<'_, '_> {
             };
             let value = self.keep_as(value, Type::OBJECT);
             self.clear_changed();
+            // An empty `Nullable` becomes null.
+            let is_known = self.context.code.is_value_type(&of) && !self.context.code.is(&of, "System", "Nullable`1");
+            // In a loop, the order has to stay the same.
+            if is_known && matches!(value, Expr::Variable(_)) && !self.state.facts.iter().any(|(object, _)| *object == value) {
+                self.state.facts.push((value.clone(), of));
+            }
             self.state.set(0, Value::Expr(value));
             return Ok(None);
         }

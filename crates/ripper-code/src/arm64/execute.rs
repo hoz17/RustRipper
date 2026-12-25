@@ -120,7 +120,16 @@ impl Lifter<'_, '_> {
                 self.set_number(d, value);
             }
             Op::MultiplyAdd { wide, subtract, widen, d, n, m, a } => self.multiply(wide, subtract, widen, d, n, m, a)?,
-            Op::MultiplyHigh { .. } => return Err(gap("the upper half of a product")),
+            Op::MultiplyHigh { signed, d, n, m } => {
+                let (n, by) = match (self.state.get(n), self.state.get(m)) {
+                    (_, Value::Number(by)) => (n, *by),
+                    (Value::Number(by), _) => (m, *by),
+                    _ => return Err(gap("the upper half of a product")),
+                };
+                let value = self.integer_of(n, true)?;
+                let multiplier = if signed { by.into() } else { i128::from(by as u64) };
+                self.state.set(d, Value::Product(Box::new(Product { value, multiplier, shift: 64, is_signed: signed, is_sign: false })));
+            }
             Op::Load { .. } => self.load(op)?,
             Op::Store { .. } => self.store(op)?,
             Op::LoadLane { size, d, base, lane, lanes } => self.load_lane(size, d, base, lane, lanes)?,
@@ -249,9 +258,12 @@ impl Lifter<'_, '_> {
     pub fn operand(&mut self, operand: Operand, wide: bool) -> Lift<Value> {
         Ok(match operand {
             Operand::Number(number) => Value::Number(number),
-            Operand::Register(register) => self.state.get(register).clone(),
+            Operand::Register(register) | Operand::Extended(register, 8, _, 0) => self.state.get(register).clone(),
             Operand::Shifted(register, shift, by) => match self.state.get(register).clone() {
                 Value::Number(value) => Value::Number(shifted(value, shift, by, wide)),
+                Value::Product(product) if wide && matches!(shift, Shift::Right | Shift::SignedRight) => {
+                    self.shifted_product(&product, shift == Shift::SignedRight, by.into())?
+                }
                 Value::Depth(of) if shift == Shift::Left => Value::Depth(of),
                 value => {
                     if shift == Shift::Left
@@ -548,6 +560,9 @@ impl Lifter<'_, '_> {
     }
 
     fn alu_value(&mut self, op: Alu, wide: bool, a: &Value, b: &Value) -> Lift<Value> {
+        if let (Value::Product(product), other) | (other, Value::Product(product)) = (a, b) {
+            return self.sum_with_product(op, product, other);
+        }
         if let (Value::Number(a), Value::Number(b)) = (a, b) {
             return Ok(Value::Number(match op {
                 Alu::Add => a.wrapping_add(*b),
@@ -763,6 +778,10 @@ impl Lifter<'_, '_> {
 
     fn bits(&mut self, wide: bool, signed: bool, n: Reg, low: u32, count: u32, to: u32) -> Lift<Value> {
         let value = self.state.get(n).clone();
+        if let Value::Product(product) = &value {
+            let is_shift = wide && to == 0 && low + count == 64;
+            return if is_shift { self.shifted_product(product, signed, low) } else { Err(gap("the upper half of a product")) };
+        }
         if wide
             && to == 0
             && low + count == 64

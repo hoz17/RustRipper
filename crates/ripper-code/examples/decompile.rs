@@ -2,7 +2,8 @@
 //! `decompile <game> [Namespace.Type…]`
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use ripper_code::arm64::program::Program;
 use ripper_code::ast::MethodId;
@@ -57,9 +58,21 @@ fn main() {
     let decompiler = Arc::new(decompiler);
     let count = code.types.len();
     let threads = 12;
+    // The method of every thread, to find those which never end
+    let running: Arc<Mutex<Vec<Option<(MethodId, Instant)>>>> = Arc::new(Mutex::new(vec![None; threads]));
+    let (watched, names) = (running.clone(), code.clone());
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(Duration::from_secs(10));
+            for (id, start) in watched.lock().expect("lock").iter().flatten().filter(|(_, start)| start.elapsed().as_secs() >= 10) {
+                let name = &names.types[id.owner as usize].methods[id.index as usize].name;
+                eprintln!("slow: {}::{name} since {} s", full_name(&names, id.owner), start.elapsed().as_secs());
+            }
+        }
+    });
     let workers: Vec<_> = (0..threads)
         .map(|worker| {
-            let (decompiler, code) = (decompiler.clone(), code.clone());
+            let (decompiler, code, running) = (decompiler.clone(), code.clone(), running.clone());
             std::thread::Builder::new()
                 .stack_size(64 << 20)
                 .spawn(move || {
@@ -71,6 +84,7 @@ fn main() {
                             if !decompiler.has_code(id) {
                                 continue;
                             }
+                            running.lock().expect("lock")[worker] = Some((id, Instant::now()));
                             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decompiler.decompile(id)));
                             let text = match result {
                                 Ok(Ok(_)) => match decompiler.gaps(id) {
@@ -96,6 +110,7 @@ fn main() {
                             entry.1.push(format!("{}::{}\t{assembly}", full_name(&code, owner as u32), method.name));
                         }
                     }
+                    running.lock().expect("lock")[worker] = None;
                     results
                 })
                 .expect("thread")

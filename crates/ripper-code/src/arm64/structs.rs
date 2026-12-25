@@ -623,5 +623,6 @@ pub fn describe(value: &Value) -> &'static str {
         Value::ThreadPointer | Value::Guard => "data of the thread",
         Value::DefaultClasses => "the table of classes",
         Value::Choice(_) => "one of two values",
+        Value::Product(_) => "the upper half of a product",
     }
 }

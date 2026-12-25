@@ -4,7 +4,9 @@
 
 use std::collections::HashMap;
 
-use super::lifter::Lifter;
+use super::decoder::Alu;
+use super::lifter::{Lift, Lifter, gap};
+use super::value::{Product, Value};
 use crate::ast::*;
 use crate::model::*;
 
@@ -29,7 +31,7 @@ struct Scaled {
 /// With `divisor * multiplier = 2^shift + error`, the quotient is right for all values below `2^bits` if
 /// `0 < error <= 2^(shift - bits)` (Granlund and Montgomery, Division by Invariant Integers using Multiplication).
 pub fn divisor_of(multiplier: i128, shift: u32, bits: u32) -> Option<i64> {
-    if multiplier <= 0 || shift < bits || shift > 100 {
+    if multiplier <= 0 || shift < bits || shift > 120 {
         return None;
     }
     let power = 1i128 << shift;
@@ -37,6 +39,64 @@ pub fn divisor_of(multiplier: i128, shift: u32, bits: u32) -> Option<i64> {
     let error = divisor.checked_mul(multiplier)? - power;
     let is_right = divisor > 1 && error > 0 && error <= 1i128 << (shift - bits);
     i64::try_from(divisor).ok().filter(|_| is_right)
+}
+
+impl Lifter<'_, '_> {
+    /// Moves the upper half of a product to the right. For numbers without a sign, this is the whole division.
+    pub fn shifted_product(&self, product: &Product, is_signed: bool, by: u32) -> Lift<Value> {
+        let product = Product { shift: product.shift + by, ..product.clone() };
+        if product.is_signed {
+            return match (is_signed, by) {
+                (true, _) => Ok(Value::Product(Box::new(product))),
+                (false, 63) => Ok(Value::Product(Box::new(Product { shift: product.shift - by, is_sign: true, ..product }))),
+                _ => Err(gap("the upper half of a product")),
+            };
+        }
+        // An even number is divided by its powers of two first.
+        let mut value = &product.value;
+        while let Expr::Variable(variable) = value
+            && let Some(known @ (Expr::Variable(_) | Expr::Binary(BinaryOp::ShiftRight, ..))) = self.definitions.get(variable)
+        {
+            value = known;
+        }
+        let (value, before) = match shifted(value) {
+            Some((inner, before)) if before < 64 => (self.without_sign(inner), before),
+            _ => (&product.value, 0),
+        };
+        let divisor = divisor_of(product.multiplier, product.shift, 64 - before).and_then(|d| d.checked_mul(1 << before));
+        let divisor = divisor.ok_or_else(|| gap("the upper half of a product"))?;
+        let divisor = Expr::Constant(Constant::I64(divisor));
+        Ok(Value::Expr(self.context.binary(BinaryOp::Divide, true, value.clone(), divisor)))
+    }
+
+    /// A number without the conversion to one which has no sign
+    fn without_sign<'e>(&self, value: &'e Expr) -> &'e Expr {
+        match value {
+            Expr::Cast(U64, inner) if width(&self.context.type_of(inner)) == Some(64) => inner,
+            _ => value,
+        }
+    }
+
+    /// Adds the sign to a product, which makes it a division, or the number itself if the multiplier has 65 bits.
+    pub fn sum_with_product(&mut self, op: Alu, product: &Product, other: &Value) -> Lift<Value> {
+        let unknown = || gap("the upper half of a product");
+        match other {
+            Value::Expr(value) if op == Alu::Add && product.is_signed && product.shift == 64 && *value == product.value => {
+                let multiplier = product.multiplier + (1 << 64);
+                Ok(Value::Product(Box::new(Product { multiplier, ..product.clone() })))
+            }
+            Value::Product(other) if op == Alu::Add && product.is_signed && product.is_sign != other.is_sign => {
+                let (whole, sign) = if product.is_sign { (&**other, product) } else { (product, &**other) };
+                if whole.value != sign.value || whole.multiplier != sign.multiplier {
+                    return Err(unknown());
+                }
+                let divisor = divisor_of(whole.multiplier, whole.shift, 63).ok_or_else(unknown)?;
+                let divisor = Expr::Constant(Constant::I64(divisor));
+                Ok(Value::Expr(self.context.binary(BinaryOp::Divide, false, whole.value.clone(), divisor)))
+            }
+            _ => Err(unknown()),
+        }
+    }
 }
 
 /// The expressions of variables, and their types
@@ -379,6 +439,7 @@ mod tests {
         assert_eq!(divisor_of(0x9249_2493, 34, 31), Some(7));
         assert_eq!(divisor_of(0x8888_8889, 37, 31), Some(60));
         assert_eq!(divisor_of(0xcccc_cccd, 35, 32), Some(10));
+        assert_eq!(divisor_of(0xa2e3_ff1d_e205_81e3, 103, 63), Some(864_000_000_000));
         // Not exact for all numbers
         assert_eq!(divisor_of(0x6666_6666, 34, 31), None);
         assert_eq!(divisor_of(0x6666_6667, 30, 31), None);

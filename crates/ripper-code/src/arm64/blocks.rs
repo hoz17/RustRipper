@@ -298,11 +298,13 @@ impl Flow {
     fn duplicate(&mut self, address: u64) {
         const MAX_LENGTH: usize = 60;
         const MAX_COPIES: usize = 24;
+        const MAX_BLOCKS: usize = 1500;
         let has_address = |b: &CodeBlock| self.code[b.start].address == address && b.end - b.start <= MAX_LENGTH;
         let originals: Vec<usize> = (0..self.blocks.len()).filter(|b| has_address(&self.blocks[*b])).collect();
         for original in originals {
             let before: Vec<usize> = (0..self.blocks.len()).filter(|b| self.blocks[*b].targets.contains(&original)).collect();
-            if before.len() > MAX_COPIES {
+            // Copies of copies grow without an end if there are many such blocks one after the other.
+            if before.len() > MAX_COPIES || self.blocks.len() + before.len() > MAX_BLOCKS {
                 continue;
             }
             for &other in before.iter().skip(usize::from(original != 0)) {

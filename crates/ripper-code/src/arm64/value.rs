@@ -87,6 +87,19 @@ pub enum Value {
     ClauseTest(Type),
     /// One of two values which cannot be written in C# on their own
     Choice(Box<(Expr, Value, Value)>),
+    Product(Box<Product>),
+}
+
+/// The upper part of a product with 128 bits, with which compilers divide numbers with 64 bits by a constant:
+/// `value * multiplier / 2^shift`, rounded down
+#[derive(Clone, Debug, PartialEq)]
+pub struct Product {
+    pub value: Expr,
+    pub multiplier: i128,
+    pub shift: u32,
+    pub is_signed: bool,
+    /// Whether this is only the sign bit of the result
+    pub is_sign: bool,
 }
 
 /// An address which is not at the start of something
