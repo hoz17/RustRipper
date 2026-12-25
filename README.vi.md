@@ -102,7 +102,7 @@ Thư mục xuất ra có cấu trúc của project Unity: `Assets`, `Packages`, 
 | Video, font, văn bản | Dữ liệu gốc |
 | Mesh, material, prefab, scene, asset khác | Định dạng văn bản của Unity |
 | Script | C#, mỗi assembly có một file `.asmdef` |
-| Shader | HLSL được decompile nếu game có chương trình Vulkan (đa số game Android). Các game khác chỉ có khung và các thuộc tính |
+| Shader | HLSL được decompile nếu game có chương trình Vulkan (đa số game Android) hoặc Direct3D 11 (đa số game Windows). Các game khác chỉ có khung và các thuộc tính |
 
 Trong cài đặt có thể xuất thêm từng sprite dạng PNG và từng mesh dạng OBJ cho các phần mềm khác. Chúng nằm trong thư mục `Extra` cạnh `Assets`, nên Unity không import.
 
@@ -144,8 +144,8 @@ Script của game Mono lấy từ code .NET nên rất gần bản gốc. Script
 | Script của game Mono | Dùng được, còn ít lỗi compile |
 | Script của game IL2CPP ARM64 | Đọc được phần lớn, chưa hết lỗi |
 | Script của game IL2CPP khác | Chỉ có khai báo |
-| Shader có chương trình Vulkan | Đọc được, mỗi pass một biến thể. Chưa thử trong Unity Editor |
-| Shader chỉ có Direct3D, OpenGL, Metal | Chỉ có khung |
+| Shader có chương trình Vulkan hoặc Direct3D 11 | Đọc được, mỗi pass một biến thể. Chưa thử trong Unity Editor |
+| Shader chỉ có OpenGL, Metal | Chỉ có khung |
 | Animation | Có xuất ra, nhưng Unity Editor chưa dùng được |
 | Xem trước prefab giao diện (UI) | Chưa có |
 

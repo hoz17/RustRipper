@@ -3,7 +3,7 @@
 use ripper_io::UnityVersion;
 use ripper_shader::blob::{Buffer, Field, Parameters, Program, Texture};
 use ripper_shader::simplify::simplify;
-use ripper_shader::{eval, hlsl, smolv, spirv, vulkan};
+use ripper_shader::{dxbc, eval, hlsl, smolv, spirv, vulkan};
 
 /// Puts instructions together: the number of the instruction and its words
 fn module(instructions: &[(u32, &[u32])]) -> Vec<u8> {
@@ -189,4 +189,212 @@ fn numbers_are_written_as_hlsl() {
     assert_eq!(hlsl::float_text(-2.5), "-2.5");
     assert_eq!(hlsl::float_text(1e-9), "1e-9");
     assert_eq!(hlsl::float_text(f32::INFINITY), "asfloat(0x7F800000)");
+}
+
+/// A container of Direct3D with descriptions of the inputs and outputs, and the code after the version and the length
+fn container(is_vertex: bool, inputs: &[(&str, u32, u32, u32)], outputs: &[(&str, u32, u32, u32)], code: &[u32]) -> Program {
+    let signature = |elements: &[(&str, u32, u32, u32)]| {
+        let mut names = Vec::new();
+        let mut words = vec![elements.len() as u32, 8];
+        for &(name, index, register, mask) in elements {
+            words.extend([(8 + elements.len() * 24 + names.len()) as u32, index, 0, 3, register, mask]);
+            names.extend(name.bytes().chain([0]));
+        }
+        let mut data: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        data.extend(names);
+        data
+    };
+    let mut all = vec![u32::from(is_vertex) << 16 | 0x50, code.len() as u32 + 2];
+    all.extend(code);
+    let code: Vec<u8> = all.iter().flat_map(|w| w.to_le_bytes()).collect();
+    let chunks = [(b"ISGN", signature(inputs)), (b"OSGN", signature(outputs)), (b"SHEX", code)];
+    let mut data = b"DXBC".to_vec();
+    data.extend([0; 24]);
+    data.extend((chunks.len() as u32).to_le_bytes());
+    let mut at = 32 + chunks.len() * 4;
+    for (_, content) in &chunks {
+        data.extend((at as u32).to_le_bytes());
+        at += 8 + content.len();
+    }
+    for (name, content) in &chunks {
+        data.extend(*name);
+        data.extend((content.len() as u32).to_le_bytes());
+        data.extend(content);
+    }
+    // Unity writes 38 bytes before it.
+    data.splice(0..0, [2; 38]);
+    Program { kind: 17, keywords: Vec::new(), data, channels: Vec::new() }
+}
+
+/// The first word of an instruction
+fn code(number: u32, length: u32) -> u32 {
+    length << 24 | number
+}
+
+/// Operands with one index: a mask of the written components, or the components which are read
+fn target(kind: u32, mask: u32) -> u32 {
+    2 | mask << 4 | kind << 12 | 1 << 20
+}
+
+fn source(kind: u32, components: [u32; 4]) -> u32 {
+    2 | 1 << 2 | components.iter().enumerate().map(|(i, c)| c << (4 + i * 2)).sum::<u32>() | kind << 12 | 1 << 20
+}
+
+const XYZW: [u32; 4] = [0, 1, 2, 3];
+
+fn direct3d_vertex() -> Program {
+    let constant = source(8, XYZW) + (1 << 20);
+    container(
+        true,
+        &[("POSITION", 0, 0, 15)],
+        &[("SV_POSITION", 0, 0, 15)],
+        &[
+            // dcl_constantbuffer cb0[4], dcl_temps 1
+            code(89, 4),
+            constant,
+            0,
+            4,
+            code(104, 2),
+            1,
+            // r0 = v0.y * cb0[1]; r0 = cb0[0] * v0.x + r0; r0 = cb0[2] * v0.z + r0; o0 = cb0[3] * v0.w + r0
+            code(56, 8),
+            target(0, 15),
+            0,
+            source(1, [1; 4]),
+            0,
+            constant,
+            0,
+            1,
+            code(50, 10),
+            target(0, 15),
+            0,
+            constant,
+            0,
+            0,
+            source(1, [0; 4]),
+            0,
+            source(0, XYZW),
+            0,
+            code(50, 10),
+            target(0, 15),
+            0,
+            constant,
+            0,
+            2,
+            source(1, [2; 4]),
+            0,
+            source(0, XYZW),
+            0,
+            code(50, 10),
+            target(2, 15),
+            0,
+            constant,
+            0,
+            3,
+            source(1, [3; 4]),
+            0,
+            source(0, XYZW),
+            0,
+            code(62, 1),
+        ],
+    )
+}
+
+/// Discards pixels which are too dark, and uses a bit pattern as the number 1.
+fn direct3d_fragment() -> Program {
+    let number = 1 | 4 << 12;
+    container(
+        false,
+        &[("SV_POSITION", 0, 0, 15), ("TEXCOORD", 0, 1, 3)],
+        &[("SV_TARGET", 0, 0, 15)],
+        &[
+            // dcl_sampler s0, dcl_resource_texture2d t0, dcl_input_ps linear v1.xy, dcl_temps 2
+            code(90, 3),
+            6 << 12 | 1 << 20,
+            0,
+            code(88, 4) | 3 << 11,
+            7 << 12 | 1 << 20,
+            0,
+            0x5555,
+            code(98, 3) | 2 << 11,
+            target(1, 3),
+            1,
+            code(104, 2),
+            2,
+            // r0 = sample(v1.xy, t0, s0)
+            code(69, 9),
+            target(0, 15),
+            0,
+            source(1, [0, 1, 0, 0]),
+            1,
+            source(7, XYZW),
+            0,
+            6 << 12 | 1 << 20,
+            0,
+            // r1.x = r0.x < 0.5; discard_nz r1.x; r1.x = r1.x & 1.0
+            code(49, 7),
+            target(0, 1),
+            1,
+            source(0, [0; 4]),
+            0,
+            number,
+            0x3F00_0000,
+            code(13, 3) | 1 << 18,
+            source(0, [0; 4]),
+            1,
+            // r1.y = r0.y >= 0.25; r1.y = r1.y & 1.0; o0 = r0 * r1.y
+            code(29, 7),
+            target(0, 2),
+            1,
+            source(0, [1; 4]),
+            0,
+            number,
+            0x3E80_0000,
+            code(1, 7),
+            target(0, 2),
+            1,
+            source(0, [1; 4]),
+            1,
+            number,
+            0x3F80_0000,
+            code(56, 7),
+            target(2, 15),
+            0,
+            source(0, XYZW),
+            0,
+            source(0, [1; 4]),
+            1,
+            code(62, 1),
+        ],
+    )
+}
+
+#[test]
+fn direct3d_programs_become_readable() {
+    let parameters = Parameters {
+        buffer_slots: vec![("Values".to_owned(), 0)],
+        textures: vec![Texture { name: "_MainTex".to_owned(), slot: 0, sampler: 0, dimension: 2, is_multisampled: false }],
+        ..parameters()
+    };
+    let (first, second) = (direct3d_vertex(), direct3d_fragment());
+    let version = UnityVersion::new(2022, 3, 0);
+    let (mut vertex, mut fragment) = dxbc::read((&first, &parameters), (&second, &parameters), version).unwrap();
+    for function in [&mut vertex, &mut fragment] {
+        let before = function.clone();
+        simplify(function);
+        for seed in 0..20 {
+            let (a, b) = (eval::run(&before, seed).unwrap(), eval::run(function, seed).unwrap());
+            assert!(eval::is_same(&a, &b), "{a:?} became {b:?}");
+        }
+    }
+    let text = hlsl::write_pass(&vertex, &mut fragment);
+    assert!(text.contains("\to.position = mul(_Matrix, v.vertex);\n"), "{text}");
+    assert!(text.contains("\tfloat4 mainTexColor = _MainTex.Sample(sampler_MainTex, i.texcoord0);\n"), "{text}");
+    assert!(text.contains("\tif (mainTexColor.x < 0.5)\n\t{\n\t\tdiscard;\n\t}\n"), "{text}");
+    assert!(text.contains("\treturn mainTexColor * (mainTexColor.y >= 0.25 ? 1.0 : 0.0);\n"), "{text}");
+    // Programs which are cut off are errors.
+    for length in 0..first.data.len() {
+        let damaged = Program { data: first.data[..length].to_vec(), kind: 17, channels: Vec::new(), keywords: Vec::new() };
+        assert!(dxbc::read((&damaged, &parameters), (&second, &parameters), version).is_err());
+    }
 }

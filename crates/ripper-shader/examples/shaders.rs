@@ -26,8 +26,12 @@ fn main() -> ripper_io::Result<()> {
             for (index, program) in result.programs.iter().enumerate() {
                 let _ = std::fs::write(folder.join(format!("{file}.{index}.hlsl")), program);
             }
-            let problems =
-                result.problems.iter().cloned().chain(result.changed.iter().map(|c| format!("CHANGED {}", &c[..c.len().min(400)])));
+            let problems = result.problems.iter().cloned().chain(
+                result
+                    .changed
+                    .iter()
+                    .map(|c| if c.starts_with("not tested") { c.clone() } else { format!("CHANGED {}", &c[..c.len().min(400)]) }),
+            );
             let problems: String = problems.map(|p| format!("\n    {p}")).collect();
             let time = start.elapsed().as_millis();
             Some((result.passes, result.complete, format!("{name}: {} of {} passes, {time} ms{problems}", result.complete, result.passes)))

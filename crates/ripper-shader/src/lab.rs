@@ -5,14 +5,16 @@ use std::fmt::Write;
 
 use ripper_io::{Error, Result, UnityVersion, Value};
 
-use crate::blob::{Blob, Buffer, Field, Parameters, Program};
+use crate::blob::{Blob, Buffer, Field, Parameters, Program, Texture};
 use crate::eval;
 use crate::hlsl;
 use crate::ir::Function;
 use crate::simplify::simplify;
 
 /// The graphics systems whose programs can be read, the best first
-const PLATFORMS: [i64; 1] = [VULKAN];
+const PLATFORMS: [i64; 2] = [VULKAN, DIRECT3D];
+/// Direct3D 11
+const DIRECT3D: i64 = 4;
 const VULKAN: i64 = 18;
 
 /// Whether each program is run before and after it is made readable, to find mistakes
@@ -369,12 +371,19 @@ impl Writer<'_> {
     fn program(&mut self, pass: &Value, platform: i64, index: usize) -> Result<(String, Vec<String>)> {
         let names = Keywords::new(self.shader, pass);
         // For Vulkan and OpenGL, all programs of a pass are together.
-        let variant = choose(pass.at("progVertex"), platform, &names).ok_or_else(|| Error::new("there is no variant"))?;
+        let variant = choose(pass.at("progVertex"), platform, &names, None).ok_or_else(|| Error::new("there is no variant"))?;
         let (program, mut parameters) = self.read(&variant, index)?;
-        add_common(pass, &mut parameters);
+        add_common(pass.at("progVertex"), pass, &mut parameters);
         let (mut vertex, mut fragment) = match platform {
             VULKAN => crate::vulkan::read(&program, &parameters, self.version)?,
-            _ => return Err(Error::new("unknown graphics system")),
+            // For Direct3D, each program has variants of its own.
+            _ => {
+                let variant = choose(pass.at("progFragment"), platform, &names, Some(&variant.keywords));
+                let variant = variant.ok_or_else(|| Error::new("there is no variant of the fragment program"))?;
+                let (fragment, mut more) = self.read(&variant, index)?;
+                add_common(pass.at("progFragment"), pass, &mut more);
+                crate::dxbc::read((&program, &parameters), (&fragment, &more), self.version)?
+            }
         };
         let mut keywords: Vec<String> = variant.keywords.iter().filter_map(|k| names.names.get(k).cloned()).collect();
         if keywords.is_empty() {
@@ -449,8 +458,8 @@ fn platform_of(kind: i64) -> i64 {
     }
 }
 
-/// Selects the variant with the fewest keywords, but one with light if there are any.
-fn choose(program: &Value, platform: i64, names: &Keywords) -> Option<Variant> {
+/// Selects the variant with the wanted keywords or the fewest ones, but one with light if there are any.
+fn choose(program: &Value, platform: i64, names: &Keywords, wanted: Option<&[i64]>) -> Option<Variant> {
     let mut variants = Vec::new();
     let players = program.at("m_PlayerSubPrograms").items();
     if players.is_empty() {
@@ -478,16 +487,17 @@ fn choose(program: &Value, platform: i64, names: &Keywords) -> Option<Variant> {
     let needs_light = directional.is_some() || point.is_some();
     let rank = |v: &Variant| {
         let is_special = has(v, instancing) || has(v, stereo);
-        (is_special, needs_light && !has(v, directional) && !has(v, point), v.keywords.len())
+        let is_other = wanted.is_some_and(|w| w != &v.keywords[..]);
+        (is_other, is_special, needs_light && !has(v, directional) && !has(v, point), v.keywords.len())
     };
     variants.into_iter().min_by_key(rank)
 }
 
 /// Adds the parameters which are the same for all variants. The shader has them only once.
-fn add_common(pass: &Value, parameters: &mut Parameters) {
+fn add_common(program: &Value, pass: &Value, parameters: &mut Parameters) {
     let names: HashMap<i64, &str> =
         pass.at("m_NameIndices").entries().iter().filter_map(|(name, index)| Some((index.as_i64()?, name.as_str()?))).collect();
-    for buffer in pass.at("progVertex.m_CommonParameters.m_ConstantBuffers").items() {
+    for buffer in program.at("m_CommonParameters.m_ConstantBuffers").items() {
         let Some(name) = names.get(&buffer.int("m_NameIndex")) else { continue };
         let mut fields = Vec::new();
         read_common_fields(buffer, &names, &mut fields);
@@ -507,6 +517,27 @@ fn add_common(pass: &Value, parameters: &mut Parameters) {
             Some(known) => known.fields.extend(fields),
             None => parameters.buffers.push(Buffer { name: (*name).to_owned(), size: buffer.int("m_Size") as i32, fields }),
         }
+    }
+    let common = program.at("m_CommonParameters");
+    let slots = |list: &str| -> Vec<(String, i32)> {
+        let named = common.at(list).items().iter();
+        named.filter_map(|p| Some(((*names.get(&p.int("m_NameIndex"))?).to_owned(), p.int("m_Index") as i32))).collect()
+    };
+    parameters.buffer_slots.extend(slots("m_ConstantBufferBindings"));
+    parameters.structured.extend(slots("m_BufferParams"));
+    parameters.writable.extend(slots("m_UAVParams"));
+    for sampler in common.at("m_Samplers").items() {
+        parameters.samplers.push((sampler.int("m_Sampler") as u32, sampler.int("m_BindPoint") as i32));
+    }
+    for texture in common.at("m_TextureParams").items() {
+        let Some(name) = names.get(&texture.int("m_NameIndex")) else { continue };
+        parameters.textures.push(Texture {
+            name: (*name).to_owned(),
+            slot: texture.int("m_Index") as i32,
+            sampler: texture.int("m_SamplerIndex") as i32,
+            dimension: texture.int("m_Dim") as u8,
+            is_multisampled: matches!(texture.at("m_MultiSampled"), Value::Bool(true)),
+        });
     }
 }
 

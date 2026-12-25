@@ -223,7 +223,8 @@ fn read_release(answer: &[u8]) -> Result<Release, String> {
     let hash = file["digest"].as_str().and_then(|digest| read_hash(digest.strip_prefix("sha256:")?));
     Ok(Release {
         version,
-        notes: value["body"].as_str().unwrap_or_default().replace('\r', "").trim().to_owned(),
+        // The marks for bold text and code are only for the page.
+        notes: value["body"].as_str().unwrap_or_default().replace("**", "").replace(['\r', '`'], "").trim().to_owned(),
         size: file["size"].as_u64().unwrap_or_default(),
         address: address.to_owned(),
         hash: hash.ok_or("The download cannot be checked, because its hash is missing.")?,
@@ -421,7 +422,7 @@ mod tests {
     fn answer(version: &str, address: &str, digest: &str) -> Vec<u8> {
         let asset = |name: String| serde_json::json!({ "name": name, "size": 5, "digest": digest, "browser_download_url": address });
         let assets = [asset("notes.txt".to_owned()), asset(format!("RustRipper-{version}.zip"))];
-        serde_json::json!({ "tag_name": version, "body": "New:\r\n- all\r\n", "assets": assets }).to_string().into_bytes()
+        serde_json::json!({ "tag_name": version, "body": "**New:**\r\n- `all`\r\n", "assets": assets }).to_string().into_bytes()
     }
 
     /// An empty folder for one test

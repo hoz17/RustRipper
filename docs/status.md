@@ -12,8 +12,8 @@ State of 2026-12-25, version 0.0.2. Change this file together with the code.
 | Scripts of Mono games | Works, with few compile errors |
 | Scripts of IL2CPP games for ARM64 | Mostly readable, not free of errors |
 | Scripts of IL2CPP games for other processors | Only declarations |
-| Shaders with Vulkan programs | Readable HLSL, one variant for each pass. Not tried in the Unity editor yet |
-| Shaders with programs only for Direct3D, OpenGL or Metal | Only a skeleton with the properties |
+| Shaders with programs for Vulkan or Direct3D 11 | Readable HLSL, one variant for each pass. Not tried in the Unity editor yet |
+| Shaders with programs only for OpenGL or Metal | Only a skeleton with the properties |
 | Animation clips and controllers | Written as the game stores them, the Unity editor cannot use them yet |
 | Prefabs of user interfaces | Exported, but not shown in the 3D view |
 
@@ -28,16 +28,18 @@ Measured with one game of each kind, so other games can give other results.
 | The same for the code of the game itself | all | 7 251 of 7 444 (97.4 %) |
 | Compile errors | 195 in 6 171 files | 603 in 798 files of the game itself |
 
-Shaders of two Android games with Vulkan programs:
+Shaders of two Android games with programs for Vulkan, and of two Windows games with programs for Direct3D 11:
 
-| | First game | Second game |
-|---|---|---|
-| Passes with programs | 241 | 325 |
-| Decompiled | 236 | 320 |
-| Errors of the HLSL compiler of Windows | 0 | 0 |
-| Programs whose results change when they are made readable | 0 | 0 |
+| | Android 1 | Android 2 | Windows 1 | Windows 2 |
+|---|---|---|---|---|
+| Passes with programs | 241 | 325 | 348 | 426 |
+| Decompiled | 236 | 320 | 345 | 424 |
+| Errors of the HLSL compiler of Windows | 0 | 0 | 0 | 0 |
+| Programs whose results change when they are made readable | 0 | 0 | 0 | 0 |
 
-The five missing passes of each game read the former content of the target (2), or have no variant without instancing (3).
+The five missing passes of each Android game read the former content of the target (2), or have no variant without instancing (3). The ones of the Windows games use rare instructions, such as writing to a texture.
+
+For Direct3D, the HLSL was also compiled again, and each kind of instruction occurs about as often as in the original programs. So the reader does not mistake one instruction for another.
 
 About half of the 603 errors come from the assemblies used for the check, which do not have the correct content, and not from the scripts.
 
@@ -74,6 +76,6 @@ Unity 2021.3 (IL2CPP, x64) was only tried for reading assets and declarations. P
 ## Next steps
 
 1. IL2CPP: the problems above, in the order of how many errors they cause, then unit tests for `arm64`
-2. Shaders: programs for OpenGL and Direct3D, and several variants
+2. Shaders: programs for OpenGL, and several variants
 3. Animations: the format of the editor
 4. A preview for user interfaces

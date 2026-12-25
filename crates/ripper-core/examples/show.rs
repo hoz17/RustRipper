@@ -35,7 +35,10 @@ fn main() -> ripper_io::Result<()> {
         let Ok((value, rest)) = game.read_with_rest(id) else {
             continue;
         };
-        if shown < 3 && (value.str("m_Name").contains(&arguments[2]) || game.path_id(id).to_string() == arguments[2]) {
+        if shown < 3
+            && ([value.str("m_Name"), value.str("m_ParsedForm.m_Name")].iter().any(|n| n.contains(&arguments[2]))
+                || game.path_id(id).to_string() == arguments[2])
+        {
             println!("=== {} {} {} {rest}", game.file(id).path, game.path_id(id), game.class_name(game.class_id(id)));
             print(arguments.get(3).map_or(&value, |path| value.at(path)), "value", 0);
             shown += 1;

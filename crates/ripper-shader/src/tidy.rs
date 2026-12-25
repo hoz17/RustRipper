@@ -51,7 +51,26 @@ fn without_sign(value: &Expr) -> Option<Expr> {
 
 fn improve(value: &Expr) -> Option<Expr> {
     match &value.kind {
+        // The opposite of a truth value, and numbers instead of it
+        Kind::Unary(op @ (Unary::Invert | Unary::Negate), inner) if inner.base() != Base::Float && truth(inner).is_some() => {
+            let (yes, no) = if *op == Unary::Invert { (0, u32::MAX) } else { (1, 0) };
+            let number = |bits| Expr::splat(bits, inner.base(), inner.size());
+            Some(Expr::select(truth(inner)?.clone(), number(yes), number(no)))
+        }
         Kind::Unary(Unary::Negate, inner) => without_sign(inner),
+        Kind::Convert(inner) if value.base() == Base::Float => match &inner.kind {
+            // Whether a small number has a sign does not matter.
+            Kind::Bits(whole) if whole.base() != Base::Float && is_small(whole) => Some((**whole).clone().converted(Base::Float)),
+            Kind::Select(condition, yes, no) => {
+                let converted = |e: &Expr| match (whole_number(e), e.base()) {
+                    (Some(bits), Base::Int) => Some(Expr::splat((bits as i32 as f32).to_bits(), Base::Float, e.size())),
+                    (Some(bits), Base::UInt) => Some(Expr::splat((bits as f32).to_bits(), Base::Float, e.size())),
+                    _ => None,
+                };
+                Some(Expr::select((**condition).clone(), converted(yes)?, converted(no)?))
+            }
+            _ => None,
+        },
         Kind::Unary(Unary::Not, inner) => {
             let result = negated((**inner).clone());
             (result != *value).then_some(result)
@@ -60,6 +79,14 @@ fn improve(value: &Expr) -> Option<Expr> {
         Kind::Select(condition, yes, no) => {
             if yes == no {
                 return Some((**yes).clone());
+            }
+            if condition.size() > 1
+                && let Some(one) = repeated(condition)
+            {
+                return Some(Expr::select(one, (**yes).clone(), (**no).clone()));
+            }
+            if let Some(result) = chosen_truth(condition, yes, no) {
+                return Some(result);
             }
             if let Kind::Unary(Unary::Not, inner) = &condition.kind {
                 return Some(Expr::select((**inner).clone(), (**no).clone(), (**yes).clone()));
@@ -75,11 +102,11 @@ fn improve(value: &Expr) -> Option<Expr> {
             None
         }
         Kind::Bits(inner) => match &inner.kind {
-            Kind::Select(condition, yes, no) if matches!((&yes.kind, &no.kind), (Kind::Number(_), Kind::Number(_))) => {
+            Kind::Select(condition, yes, no) if [yes, no].iter().any(|v| matches!(v.kind, Kind::Number(_) | Kind::Bits(_))) => {
                 let base = value.base();
                 Some(Expr::select((**condition).clone(), (**yes).clone().with_bits_of(base), (**no).clone().with_bits_of(base)))
             }
-            _ => None,
+            _ => recast(inner, value.base()),
         },
         Kind::Call(name, arguments) => call(name, arguments, value),
         Kind::Construct(parts) => {
@@ -91,8 +118,119 @@ fn improve(value: &Expr) -> Option<Expr> {
     }
 }
 
+/// Whether the highest bit of a whole number is never set
+fn is_small(value: &Expr) -> bool {
+    let is_positive = |e: &Expr| matches!(&e.kind, Kind::Number(bits) if bits.iter().all(|b| b >> 31 == 0));
+    matches!(&value.kind, Kind::Binary(Binary::BitAnd, a, b) if is_positive(a) || is_positive(b))
+}
+
+/// The same bits with another type, if this removes conversions
+fn recast(value: &Expr, base: Base) -> Option<Expr> {
+    match &value.kind {
+        Kind::Bits(inner) => Some((**inner).clone().with_bits_of(base)),
+        Kind::Swizzle(inner, components) if inner.size() == 1 => {
+            let is_number = matches!(&inner.kind, Kind::Select(_, yes, no) if [yes, no].iter().any(|v| matches!(v.kind, Kind::Number(_))));
+            let result = if is_number { Some((**inner).clone().with_bits_of(base)) } else { recast(inner, base) };
+            result.map(|v| improve(&v).unwrap_or(v).swizzled(components))
+        }
+        Kind::Construct(parts) => {
+            let changed: Vec<_> = parts.iter().map(|part| recast(part, base)).collect();
+            changed.iter().any(Option::is_some).then(|| {
+                let parts = changed.into_iter().zip(parts).map(|(new, old)| new.unwrap_or_else(|| old.clone().with_bits_of(base)));
+                Expr::construct(parts.collect(), base)
+            })
+        }
+        // These give the same bits for numbers with and without a sign.
+        Kind::Binary(
+            op @ (Binary::Add | Binary::Subtract | Binary::Multiply | Binary::BitAnd | Binary::BitOr | Binary::BitXor | Binary::ShiftLeft),
+            left,
+            right,
+        ) if value.base() != Base::Float && base != Base::Float => {
+            let (new_left, new_right) = (recast(left, base), recast(right, base));
+            if new_left.is_none() && new_right.is_none() {
+                return None;
+            }
+            let other = |new: Option<Expr>, old: &Expr| new.unwrap_or_else(|| old.clone().with_bits_of(base));
+            Some(Expr::binary(*op, other(new_left, left), other(new_right, right)))
+        }
+        _ => None,
+    }
+}
+
+/// `a ? b : false` is `a && b`, and so on.
+fn chosen_truth(condition: &Expr, yes: &Expr, no: &Expr) -> Option<Expr> {
+    if yes.base() != Base::Bool {
+        return None;
+    }
+    let known = |e: &Expr| match &e.kind {
+        Kind::Number(bits) if bits.iter().all(|b| (*b != 0) == (bits[0] != 0)) => Some(bits[0] != 0),
+        _ => None,
+    };
+    let condition = condition.clone().widened(yes.size());
+    Some(match (known(yes), known(no)) {
+        (Some(true), Some(false)) => condition,
+        (Some(false), Some(true)) => negated(condition),
+        (None, Some(false)) => Expr::binary(Binary::And, condition, yes.clone()),
+        (None, Some(true)) => Expr::binary(Binary::Or, negated(condition), yes.clone()),
+        (Some(true), None) => Expr::binary(Binary::Or, condition, no.clone()),
+        (Some(false), None) => Expr::binary(Binary::And, negated(condition), no.clone()),
+        _ => return None,
+    })
+}
+
+/// The whole number which all components have
+fn whole_number(value: &Expr) -> Option<u32> {
+    match &value.kind {
+        Kind::Number(bits) if value.base() != Base::Float && bits.iter().all(|b| *b == bits[0]) => Some(bits[0]),
+        _ => None,
+    }
+}
+
+/// The condition of `condition ? -1 : 0`, which is how programs for Direct3D store what is true
+fn truth(value: &Expr) -> Option<&Expr> {
+    match &value.kind {
+        Kind::Select(condition, yes, no) if whole_number(yes) == Some(u32::MAX) && whole_number(no) == Some(0) => Some(condition),
+        _ => None,
+    }
+}
+
+/// Calculations with the bits of truth values
+fn truth_values(op: Binary, left: &Expr, right: &Expr) -> Option<Expr> {
+    if !matches!(op, Binary::BitAnd | Binary::BitOr) {
+        return None;
+    }
+    let size = left.size();
+    let numbers = |condition: Expr| Expr::select(condition, Expr::splat(u32::MAX, left.base(), size), Expr::splat(0, left.base(), size));
+    match (truth(left), truth(right)) {
+        (Some(a), Some(b)) => {
+            let op = if op == Binary::BitAnd { Binary::And } else { Binary::Or };
+            Some(numbers(Expr::binary(op, a.clone().widened(size), b.clone().widened(size))))
+        }
+        // A value which is only used if something is true
+        (Some(condition), None) if op == Binary::BitAnd => {
+            Some(Expr::select(condition.clone(), right.clone(), Expr::splat(0, left.base(), size)))
+        }
+        (None, Some(condition)) if op == Binary::BitAnd => {
+            Some(Expr::select(condition.clone(), left.clone(), Expr::splat(0, left.base(), size)))
+        }
+        _ => None,
+    }
+}
+
 fn binary(op: Binary, left: &Expr, right: &Expr, value: &Expr) -> Option<Expr> {
     let is_float = left.base() == Base::Float;
+    if let Some(result) = truth_values(op, left, right) {
+        return Some(result);
+    }
+    // The compiler multiplies the number of an element by its size, and the size is divided out again.
+    if op == Binary::Divide
+        && !is_float
+        && let (Kind::Binary(inner, value, factor), Some(size)) = (&left.kind, whole_number(right))
+        && let Some(factor) = whole_number(factor)
+        && (*inner == Binary::Multiply && factor == size || *inner == Binary::ShiftLeft && factor < 32 && 1 << factor == size)
+    {
+        return Some((**value).clone());
+    }
     // A calculation with one of two whole numbers is one of two other whole numbers.
     if !is_float
         && left.base() != Base::Bool
@@ -127,7 +265,35 @@ fn binary(op: Binary, left: &Expr, right: &Expr, value: &Expr) -> Option<Expr> {
         let condition = (**condition).clone().widened(value.size());
         return Some(if op == Binary::NotEqual { condition } else { negated(condition) });
     }
+    // A comparison of one of two values with a number is one of two truth values.
+    if matches!(op, Binary::NotEqual | Binary::Equal)
+        && !is_float
+        && let (Kind::Select(condition, yes, no), Kind::Number(wanted)) = (&left.kind, &right.kind)
+        && [yes, no].iter().any(|v| matches!(v.kind, Kind::Number(_)))
+    {
+        let compared = |choice: &Expr| match &choice.kind {
+            Kind::Number(bits) => {
+                let results = bits.iter().zip(wanted).map(|(a, b)| u32::from((a == b) == (op == Binary::Equal)));
+                Expr::new(Kind::Number(results.collect()), value.ty.clone())
+            }
+            _ => Expr::binary(op, choice.clone(), right.clone()),
+        };
+        return Some(Expr::select((**condition).clone(), compared(yes), compared(no)));
+    }
+    // Comparisons with a number do not need the type of the register.
+    if matches!(op, Binary::NotEqual | Binary::Equal)
+        && let (Kind::Bits(inner), Kind::Number(_)) = (&left.kind, &right.kind)
+        && inner.base() != Base::Float
+        && !is_float
+    {
+        return Some(Expr::binary(op, (**inner).clone(), right.clone().with_bits_of(inner.base())));
+    }
     match op {
+        Binary::Add if !is_float => match (&left.kind, &right.kind) {
+            (_, Kind::Unary(Unary::Negate, right)) => Some(Expr::binary(Binary::Subtract, left.clone(), (**right).clone())),
+            (Kind::Unary(Unary::Negate, left), _) => Some(Expr::binary(Binary::Subtract, right.clone(), (**left).clone())),
+            _ => None,
+        },
         Binary::Add | Binary::Subtract if is_float => {
             if number_of(right) == Some(0.0) {
                 return Some(left.clone());

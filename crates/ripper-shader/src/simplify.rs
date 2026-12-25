@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::hlsl::visit_vars;
 use crate::ir::*;
+use crate::retype::retype;
 use crate::split::{simple, split};
 use crate::tidy::tidy;
 
@@ -15,6 +16,7 @@ pub fn simplify(function: &mut Function) {
     outputs_to_locals(function);
     for _ in 0..12 {
         split(function);
+        retype(function);
         let before = count(&function.body);
         tidy_all(&mut function.body);
         join_branches(&mut function.body);
