@@ -9,6 +9,9 @@ use crate::ast::*;
 use crate::il::definition_ref;
 use crate::model::*;
 
+/// How many branches can share a call
+const MAX_BRANCHES: usize = 24;
+
 /// Values of variables which are assigned only once
 type Values = HashMap<VarId, Expr>;
 
@@ -27,6 +30,7 @@ pub fn restore_list_calls(code: &Code, owner: &Type, graph: &mut Graph) {
     if !uses_lists {
         return;
     }
+    separate_calls(graph);
     let mut lists = Lists { code, values: single_values(graph), graph };
     lists.additions();
     lists.clearings();
@@ -36,6 +40,35 @@ pub fn restore_list_calls(code: &Code, owner: &Type, graph: &mut Graph) {
             let mut statements = std::mem::take(&mut lists.graph.nodes[node].statements);
             statements.retain(|s| field_change(s, "_version").is_none_or(|(_, field, _)| !lists.is_list(&field.owner)));
             lists.graph.nodes[node].statements = statements;
+        }
+    }
+}
+
+/// Compilers join the calls of `AddWithResize` at the end of several branches. Each branch gets its own one again.
+fn separate_calls(graph: &mut Graph) {
+    let is_call = |s: &Stmt| matches!(s, Stmt::Expr(Expr::Call(Some(_), method, _)) if &*method.name == "AddWithResize");
+    for node in 0..graph.nodes.len() {
+        let Some(index) = graph.nodes[node].statements.iter().position(is_call) else { continue };
+        // Only values which the call needs can be in front of it.
+        let is_simple = |s: &Stmt| variable_assignment(s).is_some_and(|(_, value)| is_pure(value));
+        let before: Vec<usize> = (0..graph.nodes.len()).filter(|n| graph.nodes[*n].end.targets().contains(&node)).collect();
+        let is_part = before.iter().any(|n| matches!(graph.nodes[*n].end, End::Try(..)));
+        if is_part || !(2..=MAX_BRANCHES).contains(&before.len()) || !graph.nodes[node].statements[..index].iter().all(is_simple) {
+            continue;
+        }
+        let rest = graph.nodes.len();
+        let mut after = graph.nodes[node].clone();
+        after.statements.drain(..=index);
+        graph.nodes.push(after);
+        graph.nodes[node].statements.truncate(index + 1);
+        graph.nodes[node].end = End::Jump(rest);
+        for other in before.into_iter().skip(1) {
+            let copy = graph.nodes.len();
+            let content = graph.nodes[node].clone();
+            graph.nodes.push(content);
+            // The call can be the end of a loop around itself.
+            let from = if other == node { rest } else { other };
+            graph.nodes[from].end.targets_mut().into_iter().filter(|t| **t == node).for_each(|t| *t = copy);
         }
     }
 }

@@ -68,7 +68,7 @@ pub fn split_variables(context: &mut Context, graph: &mut Graph, first: VarId) {
     let candidates: Vec<VarId> = (first..context.variables.len() as VarId)
         .filter(|&v| {
             let usage = usages[v as usize];
-            !context.variables[v as usize].is_temporary && usage.writes > 1 && !usage.has_address
+            usage.writes > 1 && !usage.has_address
         })
         .collect();
     if candidates.is_empty() {
