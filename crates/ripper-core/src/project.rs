@@ -106,6 +106,8 @@ pub struct Project {
     similar_paths: OnceLock<HashMap<(FileKind, String), usize>>,
     /// The names which animations refer to.
     names: Names,
+    /// What the interfaces of the game have in common
+    interface: OnceLock<crate::interface::Settings>,
 }
 
 /// The folder for images and models which Unity does not need. It is beside `Assets`, so Unity ignores it.
@@ -181,6 +183,7 @@ impl Project {
             sprites: OnceLock::new(),
             similar_paths: OnceLock::new(),
             names: Names::default(),
+            interface: OnceLock::new(),
         };
         project.link_scripts();
         Ok(project)
@@ -225,6 +228,11 @@ impl Project {
     /// The image of a sprite, which is cut out of its texture.
     pub fn sprite(&self, id: AssetId) -> Result<Image> {
         read_sprite(&self.game, id, &|texture| self.texture(texture))
+    }
+
+    /// What the interfaces of the game have in common. The first call looks at all scripts.
+    pub(crate) fn interface_settings(&self) -> &crate::interface::Settings {
+        self.interface.get_or_init(|| crate::interface::Settings::find(&self.game))
     }
 
     /// The sprites which are cut out of a texture.
@@ -665,7 +673,7 @@ impl PlacedSprite {
     }
 }
 
-fn sprite_texture(game: &Game, id: AssetId, sprite: &Value) -> Option<AssetId> {
+pub(crate) fn sprite_texture(game: &Game, id: AssetId, sprite: &Value) -> Option<AssetId> {
     game.resolve(id.file, sprite.pointer("m_RD.texture")).or_else(|| {
         let atlas = game.resolve(id.file, sprite.pointer("m_SpriteAtlas"))?;
         let value = game.read(atlas).ok()?;

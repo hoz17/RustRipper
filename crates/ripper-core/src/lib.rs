@@ -7,6 +7,7 @@ pub mod class;
 pub mod convert;
 pub mod export;
 pub mod game;
+pub mod interface;
 pub mod mesh;
 pub mod model;
 pub mod names;

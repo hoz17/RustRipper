@@ -49,6 +49,7 @@ pub const SPRITE: i32 = 213;
 pub const CANVAS_RENDERER: i32 = 222;
 pub const CANVAS: i32 = 223;
 pub const RECT_TRANSFORM: i32 = 224;
+pub const CANVAS_GROUP: i32 = 225;
 pub const ANIMATOR_OVERRIDE_CONTROLLER: i32 = 221;
 pub const PHYSICS_MATERIAL_2D: i32 = 62;
 pub const LIGHTMAP_PARAMETERS: i32 = 1113;

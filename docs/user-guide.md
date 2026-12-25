@@ -28,6 +28,7 @@ To find files, write a part of the path into the field above the tree. The funne
 | Sounds | The shape of the sound, with playback |
 | Videos | Playback (only on Windows, with the decoders of the system) |
 | Meshes, prefabs, scenes | A 3D view. Prefabs and scenes also have the tree of their objects. |
+| Prefabs and scenes with a user interface | The tab *Interface* draws the screen with its images, texts, layouts and masks. What scripts and effects add while the game runs is missing, so lists can be empty and texts can be examples. If everything is hidden until an animation starts, it is shown anyway. |
 | Other assets | The text which is written into the project |
 
 ### Keys

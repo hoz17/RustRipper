@@ -13,6 +13,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use eframe::egui::{self, FontFamily, FontId, RichText, Ui};
 use rayon::prelude::*;
+use ripper_core::interface::is_interface;
 use ripper_core::io::Bytes;
 use ripper_core::model::{Model, ModelImages, SurfaceImage};
 use ripper_core::project::{FileKind, Project};
@@ -32,6 +33,8 @@ use video::VideoView;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Tab {
     Preview,
+    /// The canvases of prefabs and scenes, as they are on the screen
+    Interface,
     Hierarchy,
     Source,
     Meta,
@@ -42,6 +45,7 @@ impl Tab {
     pub fn name(self, words: Words) -> &'static str {
         match self {
             Self::Preview => words.pick("Preview", "Xem trước"),
+            Self::Interface => words.pick("Interface", "Giao diện"),
             Self::Hierarchy => words.pick("Hierarchy", "Cây đối tượng"),
             Self::Source => words.pick("Content", "Nội dung"),
             Self::Meta => ".meta",
@@ -89,7 +93,19 @@ impl FileView {
         let mut tabs = match project.files[file].kind {
             FileKind::Texture | FileKind::Audio | FileKind::Video | FileKind::Font => vec![Tab::Preview],
             FileKind::Sprite | FileKind::Mesh => vec![Tab::Preview, Tab::Source],
-            FileKind::Prefab | FileKind::Scene => vec![Tab::Preview, Tab::Hierarchy, Tab::Source],
+            FileKind::Prefab | FileKind::Scene => {
+                let (game, objects) = (&project.game, &project.files[file].objects);
+                let mut tabs = vec![Tab::Hierarchy, Tab::Source];
+                let has_interface = is_interface(game, objects);
+                if has_interface {
+                    tabs.insert(0, Tab::Interface);
+                }
+                // Interfaces without anything else have nothing to show in three dimensions.
+                if !has_interface || Model::has_parts(game, objects) {
+                    tabs.insert(0, Tab::Preview);
+                }
+                tabs
+            }
             FileKind::Material => vec![Tab::Source, Tab::Preview],
             _ => vec![Tab::Source],
         };
@@ -147,7 +163,7 @@ impl FileView {
                     ui.weak(error.as_str());
                 });
                 // Prefabs without anything visible still have other tabs.
-                if tab == Tab::Preview && self.tabs.contains(&Tab::Hierarchy) {
+                if matches!(tab, Tab::Preview | Tab::Interface) && self.tabs.contains(&Tab::Hierarchy) {
                     self.tab = Tab::Hierarchy;
                 }
             }
@@ -231,6 +247,10 @@ fn load(project: &Project, index: usize, tab: Tab) -> Result<Data, String> {
                 Ok(content) if !content.contains('\0') => text(content, Language::from_path(&file.path)),
                 _ => Ok(Data::Bytes(data)),
             };
+        }
+        Tab::Interface => {
+            let image = ripper_core::interface::draw(project, &file.objects).map_err(|e| e.to_string())?;
+            return Ok(Data::Image(Arc::new(image)));
         }
         Tab::Preview => {}
     }

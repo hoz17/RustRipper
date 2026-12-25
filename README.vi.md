@@ -36,6 +36,7 @@ Bên trái là cây thư mục của project Unity, giống trang duyệt file c
 | Âm thanh | Dạng sóng và nút phát |
 | Video | Phát video (chỉ trên Windows) |
 | Mesh, prefab, scene | Khung nhìn 3D; prefab và scene có thêm cây đối tượng |
+| Prefab và scene có UI | Thẻ *Giao diện* vẽ màn hình như trong game: ảnh, chữ, bố cục, mặt nạ. Phần do script hoặc hiệu ứng tạo ra lúc chạy thì không có |
 | Asset khác | Nội dung dạng văn bản sẽ được ghi vào project |
 
 ### Phím tắt
@@ -147,7 +148,7 @@ Script của game Mono lấy từ code .NET nên rất gần bản gốc. Script
 | Shader có chương trình Vulkan, OpenGL, Direct3D 11 hoặc Metal | Đọc được, mỗi từ khóa một biến thể (hoặc tất cả). Toàn bộ shader của ba game đã thử đều biên dịch được trong Unity 6 |
 | Shader game iOS đã biên dịch sẵn bằng công cụ của Apple | Chỉ có khung (chưa gặp game nào như vậy) |
 | Animation clip, animator controller | Xuất đúng định dạng của Unity Editor, đã so với file gốc nhưng chưa mở thử trong Editor. Trong app chỉ xem được dạng chữ |
-| Xem trước prefab giao diện (UI) | Chưa có |
+| Xem trước prefab giao diện (UI) | Dùng được với UI dạng Canvas (uGUI, TextMesh Pro). UI Toolkit và hiệu ứng hạt thì chưa |
 
 Số liệu đo và danh sách lỗi đã biết nằm trong [docs/status.md](docs/status.md).
 

@@ -2137,6 +2137,7 @@ dependencies = [
  "ripper-io",
  "ripper-shader",
  "serde_json",
+ "skrifa",
  "symphonia",
  "texture2ddecoder",
 ]

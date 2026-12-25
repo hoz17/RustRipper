@@ -10,7 +10,7 @@ RustRipper opens Unity games, shows their files in the app, and exports them to 
 
 - Open a game folder, an APK, or asset bundles.
 - Browse the files in a tree like the one of a git repository, search them and filter them by type.
-- View code, textures and sprites, audio clips, videos, 3D models and prefabs in the app.
+- View code, textures and sprites, audio clips, videos, 3D models, prefabs and user interfaces in the app.
 - Export everything, or a selection, to a folder. Textures can be PNG, TGA, BMP or JPEG, sounds WAV or the original format, and sprites and meshes can also be written as PNG and OBJ files.
 - Change the look of the window, how games are opened and what is exported in the settings.
 - Decompile shaders with programs for Vulkan, OpenGL, Direct3D 11 or Metal to readable HLSL.

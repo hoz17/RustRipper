@@ -164,6 +164,12 @@ impl Model {
         self.draws.iter().filter_map(|d| d.surface.image).collect()
     }
 
+    /// Whether some objects have parts which can be put together
+    pub fn has_parts(game: &Game, objects: &[AssetId]) -> bool {
+        const PARTS: [i32; 3] = [class::MESH_RENDERER, class::SKINNED_MESH_RENDERER, class::SPRITE_RENDERER];
+        objects.iter().any(|&id| PARTS.contains(&game.class_id(id)))
+    }
+
     /// Puts the visible parts of some objects together.
     pub fn from_objects(game: &Game, objects: &[AssetId]) -> Result<Model> {
         Builder::new(game, objects).build()
