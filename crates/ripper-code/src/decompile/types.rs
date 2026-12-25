@@ -404,7 +404,7 @@ impl Context<'_> {
         matches!(value, Expr::Constant(c) if c.as_i64() == Some(0) && !matches!(c, Constant::Bool(_)))
     }
 
-    fn is_reference_type(&self, of: &Type) -> bool {
+    pub fn is_reference_type(&self, of: &Type) -> bool {
         !self.code.is_value_type(of)
             && !matches!(of, Type::TypeParameter(_) | Type::MethodParameter(_) | Type::Pointer(_) | Type::Reference(_))
     }

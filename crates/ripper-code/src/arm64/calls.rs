@@ -870,8 +870,18 @@ impl Lifter<'_, '_> {
                 return self.finish_call(&method, Vec::new(), cursor, Some(Value::None), None, false);
             } else {
                 match object {
-                    Value::None
+                    Value::None | Value::Number(0) | Value::Expr(Expr::NULL)
                         if Self::is_unused(self.program, &cursor, 0)
+                            && let Some(object) = self.unused_object(&owner) =>
+                    {
+                        values.push(object);
+                    }
+                    // An old value of the register
+                    Value::Expr(ref old)
+                        if Self::is_unused(self.program, &cursor, 0)
+                            && let of = self.known_type(old)
+                            && !self.derives(&of, &owner)
+                            && !self.derives(&owner, &of)
                             && let Some(object) = self.unused_object(&owner) =>
                     {
                         values.push(object);

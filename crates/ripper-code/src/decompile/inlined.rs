@@ -140,24 +140,6 @@ impl Decompiler {
         let parameters = method.parameters.len();
         let mut context = Context { code: &self.code, owner: method.owner.clone(), variables: Vec::new(), parameters };
         let read = self.read_graph(&mut context, &method);
-        if std::env::var_os("RIPPER_INL").is_some() && !arguments.is_empty() {
-            let name = format!("{}.{} {:x?}", self.code.get(id.owner).name, definition.name, program.instance_address(id, arguments, &[]));
-            match &read {
-                Err(error) => eprintln!("BODY {name}: {error}"),
-                Ok((graph, _)) => {
-                    let mut gaps = Vec::new();
-                    let mut look = |value: &Expr| {
-                        value.visit(&mut |part| {
-                            if let Expr::Unknown(text, ..) = part {
-                                gaps.push(format!("{text:?}"))
-                            }
-                        })
-                    };
-                    graph.nodes.iter().for_each(|n| n.statements.iter().for_each(|s| s.expressions(&mut look)));
-                    eprintln!("BODY {name}: fine, gaps {gaps:?}");
-                }
-            }
-        } // DEBUG
         let (mut graph, first_parameter) = read.ok()?;
         self.inline_arguments(&context, &mut graph);
         let mut has_gaps = false;
@@ -331,11 +313,6 @@ impl Decompiler {
                 }
             });
             let Some((anchor, arguments)) = anchor else { return };
-            if std::env::var_os("RIPPER_INL").is_some() {
-                for (i, n) in graph.nodes.iter().enumerate() {
-                    eprintln!("  {i}: {:?} {:?}", n.statements, n.end);
-                }
-            } // DEBUG
             let (Member::Field(mut around, _) | Member::Method(MethodId { owner: mut around, .. })) = anchor;
             while let Some(declaring) = self.code.get(around).declaring {
                 around = declaring;
@@ -344,15 +321,6 @@ impl Decompiler {
             let candidates = bodies.iter().filter(|b| b.members.contains(&anchor));
             let mut is_found = false;
             for body in candidates {
-                if std::env::var_os("RIPPER_INL").is_some() {
-                    eprintln!(
-                        "{anchor:?} try {} {} events {} first {:?}",
-                        self.code.get(body.method.id.unwrap().owner).name,
-                        body.method.name,
-                        body.events,
-                        body.graph.nodes.iter().map(|n| format!("{:?} {:?}", n.statements, n.end)).collect::<Vec<_>>()
-                    );
-                } // DEBUG
                 let id = body.method.id.map(Member::Method);
                 if id.is_none_or(|id| !is_member_accessible(context, id)) {
                     continue;
@@ -372,9 +340,6 @@ impl Decompiler {
                     clear_unreachable(&mut new);
                     remove_unused(context, &mut new);
                     let left = count(&new);
-                    if std::env::var_os("RIPPER_INL").is_some() {
-                        eprintln!("LEFT {left} of {old}");
-                    } // DEBUG
                     if left >= old {
                         break;
                     }
@@ -867,19 +832,7 @@ fn restore_call(context: &mut Context, graph: &mut Graph, body: &Body, bodies: &
                 continue;
             }
             let change = matcher.change(&known, bodies);
-            if std::env::var_os("RIPPER_INL").is_some() {
-                let after = known.exits.iter().map(|e| next_event(graph, &values, e.1)).collect::<Vec<_>>();
-                eprintln!(
-                    "MATCH at {node}/{index} exits {:?} then {after:?} change {:?}",
-                    known.exits,
-                    change.as_ref().map(|c| (c.exit, &c.skipped))
-                );
-            } // DEBUG
             let Some(change) = change else { continue };
-            if std::env::var_os("RIPPER_INL").is_some() {
-                let scopes = (graph.nodes[node].scope, graph.nodes[change.exit.0].scope);
-                eprintln!("APPLY scopes {scopes:?} call {:?}", change.call);
-            } // DEBUG
             if let Some(result) = apply(context, graph, &values, &movable, (node, index), change) {
                 *graph = result;
                 return true;

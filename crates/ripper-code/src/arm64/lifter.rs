@@ -239,7 +239,7 @@ pub fn lift<'a>(
         let result = if is_large {
             Err(gap("the method is too large"))
         } else {
-            lift_code(program, context, method.clone(), first_parameter, data.clone(), flow, &mut unnamed, &mut mixed)
+            lift_code(program, context, method.clone(), first_parameter, data, flow, &mut unnamed, &mut mixed)
         };
         let has_new = unnamed.iter().any(|f| !change.spliced.contains(f) && !refused.contains(f));
         let failed: BTreeSet<u64> = match &result {

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use super::flow::{Usage, assignment, count_usages, is_variable, variable_assignment};
 use super::stack::{End, Graph, Handler, HandlerKind, Node, NodeId};
-use super::types::Context;
+use super::types::{Context, convert_constant};
 use crate::ast::*;
 use crate::il::definition_ref;
 use crate::model::*;
@@ -270,10 +270,24 @@ fn evaluate(value: &Expr, state: i64, known: &HashMap<VarId, i64>) -> Option<i64
     })
 }
 
+/// Whether a calculation is done with numbers of 32 bits without sign
+fn is_uint(value: &Expr) -> bool {
+    match value {
+        Expr::Constant(Constant::U32(_)) | Expr::Cast(Type::Primitive(Primitive::U32), _) => true,
+        Expr::Binary(BinaryOp::Add | BinaryOp::Subtract, a, b) => is_uint(a) && is_uint(b),
+        _ => false,
+    }
+}
+
 /// Calculates an expression if the values of its parts are known.
 pub fn evaluate_with(value: &Expr, lookup: &dyn Fn(&Expr) -> Option<i64>) -> Option<i64> {
     match value {
         Expr::Constant(_) => value.as_int(),
+        // `(uint)state < 2u` is false for the first state, which is -1.
+        Expr::Cast(Type::Primitive(to), inner) => {
+            let number = evaluate_with(inner, lookup)?;
+            convert_constant(&Constant::I64(number), *to).and_then(|c| c.as_i64()).or(Some(number))
+        }
         Expr::Cast(_, inner) => evaluate_with(inner, lookup),
         Expr::Unary(UnaryOp::Not, inner) => evaluate_with(inner, lookup).map(|v| i64::from(v == 0)),
         Expr::Binary(op, a, b) => {
@@ -284,10 +298,12 @@ pub fn evaluate_with(value: &Expr, lookup: &dyn Fn(&Expr) -> Option<i64>) -> Opt
                 (BinaryOp::OrElse, 1) => return Some(1),
                 _ => {}
             }
+            let is_uint = is_uint(value);
+            let wrap = |number: i64| if is_uint { i64::from(number as u32) } else { number };
             let b = evaluate_with(b, lookup)?;
             Some(match op {
-                BinaryOp::Add => a.wrapping_add(b),
-                BinaryOp::Subtract => a.wrapping_sub(b),
+                BinaryOp::Add => wrap(a.wrapping_add(b)),
+                BinaryOp::Subtract => wrap(a.wrapping_sub(b)),
                 BinaryOp::Equal => (a == b).into(),
                 BinaryOp::NotEqual => (a != b).into(),
                 BinaryOp::Less => (a < b).into(),
@@ -532,9 +548,6 @@ pub fn restore_iterator(graph: &mut Graph, context: &mut Context, read: &mut dyn
             if matches!(&**target, Expr::Field(Some(o), f) if **o == Expr::This && is_current(&f.name)))
         });
         let Some(position) = position else {
-            if std::env::var_os("RIPPER_MACHINE").is_some() {
-                eprintln!("FAIL 1");
-            }
             return false;
         };
         if let Stmt::Expr(Expr::Assign(_, _, value)) = std::mem::replace(&mut node.statements[position], Stmt::YieldBreak) {
@@ -545,7 +558,7 @@ pub fn restore_iterator(graph: &mut Graph, context: &mut Context, read: &mut dyn
         graph.nodes[pair[0]].end = End::Jump(pair[1]);
     }
     let is_reachable = graph.is_reachable();
-    for (index_of, (node, is_reachable)) in graph.nodes.iter_mut().zip(is_reachable).enumerate() {
+    for (node, is_reachable) in graph.nodes.iter_mut().zip(is_reachable) {
         if let End::Return(Some(value)) = &node.end {
             // Anything else than a constant cannot be a part of an iterator.
             if !is_reachable {
@@ -555,9 +568,6 @@ pub fn restore_iterator(graph: &mut Graph, context: &mut Context, read: &mut dyn
             if value.as_int() != Some(0) {
                 if value.as_int() == Some(1) {
                     continue;
-                }
-                if std::env::var_os("RIPPER_MACHINE").is_some() {
-                    eprintln!("FAIL value {index_of:?} {value:?}");
                 }
                 return false;
             }
@@ -656,12 +666,6 @@ fn restore_finally(graph: &mut Graph, context: &mut Context, read: &mut dyn FnMu
     for method in methods {
         let state = -2 - number(&method);
         let start = find_protected(graph, state, &method.name);
-        if std::env::var_os("RIPPER_MACHINE").is_some() {
-            eprintln!("FINALLY {} start {start:?}", method.name);
-            for (i, n) in graph.nodes.iter().enumerate() {
-                eprintln!("  {i} [{}]: {}", n.scope, super::short(&format!("{:?} => {:?}", n.statements, n.end)));
-            }
-        }
         let Some((index, position)) = start else { continue };
         let Some(code) = read(context, &method) else { continue };
         let outer = graph.nodes[index].scope;
@@ -1185,6 +1189,18 @@ mod tests {
 
     fn is(op: BinaryOp, a: Expr, b: i32) -> Expr {
         Expr::Binary(op, Box::new(a), Box::new(Expr::int(b)))
+    }
+
+    #[test]
+    fn tests_without_sign_are_false_for_the_first_state() {
+        let uint = |value: Expr| Expr::Cast(Type::Primitive(Primitive::U32), Box::new(value));
+        let number = |number: u32| Expr::Constant(Constant::U32(number));
+        let first = |test: Expr| evaluate_with(&test, &|part| state_field(part).then_some(-1));
+        let less = |a: Expr, b: Expr| Expr::Binary(BinaryOp::Less, Box::new(a), Box::new(b));
+        assert_eq!(first(less(uint(field("<>1__state")), number(2))), Some(0));
+        assert_eq!(first(less(field("<>1__state"), Expr::int(2))), Some(1));
+        let next = Expr::Binary(BinaryOp::Add, Box::new(uint(field("<>1__state"))), Box::new(number(1)));
+        assert_eq!(first(less(next, number(2))), Some(1));
     }
 
     #[test]

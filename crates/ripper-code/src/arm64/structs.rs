@@ -521,7 +521,7 @@ impl Lifter<'_, '_> {
                 let place = self.place(value, &element)?;
                 self.expect(&Value::Place(place), of)
             }
-            (Shape::Object | Shape::Struct, Value::Known(Usage::Type(of))) => Ok(Expr::TypeOf(of.clone())),
+            (Shape::Object, Value::Known(Usage::Type(of))) => Ok(Expr::TypeOf(of.clone())),
             (Shape::Object, Value::New(..)) => {
                 let object = self.finish_new(value)?;
                 Ok(object)

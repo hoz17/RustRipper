@@ -363,6 +363,18 @@ pub fn simplify_expression(context: &Context, value: &mut Expr) {
                     Expr::bool(*first)
                 }
             }
+            // `null` has no type, so the first test is not needed.
+            (Expr::Binary(compare, object, null), test)
+                if op == BinaryOp::AndAlso && *compare == BinaryOp::NotEqual || op == BinaryOp::OrElse && *compare == BinaryOp::Equal =>
+            {
+                let test = match (op, test) {
+                    (BinaryOp::OrElse, Expr::Unary(UnaryOp::Not, inner)) => inner,
+                    (BinaryOp::AndAlso, test) => test,
+                    _ => return *value = Expr::Binary(op, a, b),
+                };
+                let is_same = matches!(test, Expr::Is(tested, _, None) if tested == object && is_pure(object));
+                if is_same && **null == Expr::NULL { *b } else { Expr::Binary(op, a, b) }
+            }
             _ => Expr::Binary(op, a, b),
         },
         Expr::Unary(UnaryOp::Not, inner) => match *inner {
@@ -385,6 +397,15 @@ pub fn simplify_expression(context: &Context, value: &mut Expr) {
             other => Expr::Unary(UnaryOp::Not, Box::new(other)),
         },
         Expr::Conditional(condition, a, b) => match *condition {
+            // `x is T ? (T)x : null`
+            Expr::Is(tested, of, None)
+                if *b == Expr::NULL
+                    && (tested == a || matches!(&*a, Expr::Cast(to, inner) if *to == of && *inner == tested))
+                    && is_pure(&tested)
+                    && context.is_reference_type(&of) =>
+            {
+                Expr::As(tested, of)
+            }
             Expr::Constant(Constant::Bool(value)) => *if value { a } else { b },
             condition => conditional(context, condition, *a, *b),
         },

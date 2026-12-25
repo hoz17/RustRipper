@@ -399,7 +399,7 @@ impl Lifter<'_, '_> {
                 let of = self.context.type_of(value);
                 match (self.shape(&of), wide) {
                     (Shape::Integer(8, _), false) => Ok(self.context.convert(value.clone(), Primitive::I32, false)),
-                    (Shape::Integer(8, _) | Shape::Integer(..), false) => Ok(value.clone()),
+                    (Shape::Integer(..), false) => Ok(value.clone()),
                     (Shape::Integer(8, _), true) => Ok(value.clone()),
                     (Shape::Integer(4, true), true) => {
                         let value = self.context.convert(value.clone(), Primitive::U32, false);

@@ -860,7 +860,7 @@ impl<'a> Writer<'a> {
 
     pub fn statement(&mut self, statement: &Stmt) {
         match statement {
-            Stmt::Expr(Expr::Unknown(reason, Type::VOID, _)) => self.line(&format!("// {reason}")),
+            Stmt::Expr(Expr::Unknown(reason, ..)) => self.line(&format!("// {reason}")),
             Stmt::Expr(value) => {
                 self.start_line();
                 let is_statement = matches!(

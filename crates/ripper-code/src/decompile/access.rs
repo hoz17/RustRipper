@@ -223,6 +223,27 @@ impl Decompiler {
                     false => Expr::Call(object.take(), method, Vec::new()),
                 };
             }
+            Expr::New(method, arguments, members) => {
+                if arguments.is_empty() && self.use_constructor(method, members, arguments) {
+                    return;
+                }
+                let Some(owner) = self.code.definition(&method.owner) else { return };
+                for member in members {
+                    let Initializer::Member(name, _) = member else { continue };
+                    let definition = self.code.get(owner);
+                    let Some(index) = definition.fields.iter().position(|f| f.name == *name) else { continue };
+                    if is_accessible(context, owner, definition.fields[index].flags) {
+                        continue;
+                    }
+                    let Some(&setter) = self.accessors(program, owner).setters.get(&(index as u32)) else { continue };
+                    let setter = &self.code.get(setter.owner).methods[setter.index as usize];
+                    if let Some(property) = setter.name.strip_prefix("set_")
+                        && is_accessible(context, owner, setter.flags)
+                    {
+                        *name = property.into();
+                    }
+                }
+            }
             Expr::Assign(op, target, _) => {
                 let is_simple = op.is_none();
                 self.use_setter(program, context, target, is_simple, fields);
@@ -246,6 +267,32 @@ impl Decompiler {
             }
             _ => {}
         }
+    }
+
+    /// `new Bounds { m_Center = a, m_Extents = b }` as `new Bounds(a, b * 2f)`, because these fields are hidden
+    fn use_constructor(&self, method: &mut Arc<MethodRef>, members: &mut Vec<Initializer>, arguments: &mut Vec<Expr>) -> bool {
+        let fields: (&str, &str) = match self.code.name_of(&method.owner) {
+            Some(("UnityEngine", "Bounds")) => ("m_Center", "m_Extents"),
+            Some(("UnityEngine", "Plane")) => ("m_Normal", "m_Distance"),
+            Some(("UnityEngine", "Ray")) => ("m_Origin", "m_Direction"),
+            _ => return false,
+        };
+        let value = |place: usize, name: &str| match members.get(place) {
+            Some(Initializer::Member(member, value)) if **member == *name => Some(value.clone()),
+            _ => None,
+        };
+        let (Some(first), Some(mut second), 2) = (value(0, fields.0), value(1, fields.1), members.len()) else { return false };
+        let Some(owner) = self.code.definition(&method.owner) else { return false };
+        let constructor = self.code.get(owner).methods.iter().position(|m| &*m.name == ".ctor" && m.parameters.len() == 2);
+        let Some(index) = constructor else { return false };
+        let new = definition_ref(&self.code, method.owner.clone(), MethodId { owner, index: index as u32 }, Vec::new());
+        if fields.1 == "m_Extents" {
+            second = Expr::Binary(BinaryOp::Multiply, Box::new(second), Box::new(Expr::Constant(Constant::F32(2.0))));
+        }
+        *method = Arc::new(new);
+        *arguments = vec![first, second];
+        members.clear();
+        true
     }
 
     /// The target of an assignment needs a setter.

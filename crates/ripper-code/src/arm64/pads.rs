@@ -14,8 +14,6 @@ pub const KEPT: u128 = 0x3ff8_0000 | 0xff00 << V0 | 1 << SP;
 /// The native code for the `catch` clauses or the `finally` block of a `try` statement
 #[derive(Clone, Copy, Debug)]
 pub struct HandlerCode {
-    /// The call which takes the exception. All places where the code starts lead to it.
-    key: u64,
     /// The copy of the code in which the `try` statement is
     pub home: usize,
 }
@@ -92,12 +90,7 @@ impl Flow {
             match self.find_key(program, sites, pad, selector) {
                 Ok(Some(key)) if block_at.contains_key(&pad) => _ = keys.insert(pad, key),
                 Ok(None) => {}
-                other => {
-                    if std::env::var_os("RIPPER_PADS").is_some() {
-                        eprintln!("{pad:x} {other:x?}");
-                    }
-                    failed.insert(pad);
-                }
+                _ => _ = failed.insert(pad),
             }
         }
         let throws: Vec<Option<u64>> = (0..count).map(|b| self.throws(program, sites, b)).collect();
@@ -120,9 +113,6 @@ impl Flow {
             for block in copies[context].clone() {
                 let Some(pad) = throws[block].filter(|p| *p != 0) else { continue };
                 if failed.contains(&pad) {
-                    if std::env::var_os("RIPPER_PADS").is_some() {
-                        eprintln!("from {:x} {pad:x}", self.code[self.blocks[block].end - 1].address);
-                    }
                     self.problem = Some(UNSUPPORTED);
                 }
                 let Some(&key) = keys.get(&pad) else { continue };
@@ -130,7 +120,7 @@ impl Flow {
                     continue;
                 }
                 handler_of.insert(key, copies.len());
-                self.handlers.push(HandlerCode { key, home: context });
+                self.handlers.push(HandlerCode { home: context });
                 let mut pads: Vec<usize> = keys.iter().filter(|(_, k)| **k == key).map(|(pad, _)| block_at[pad]).collect();
                 pads.sort_unstable();
                 copies.push(reach(pads.clone(), &self.blocks));

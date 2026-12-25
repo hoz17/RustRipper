@@ -25,6 +25,33 @@ const KEYWORDS: &str = " abstract as base bool break byte case catch char checke
     namespace new null object operator out override params private protected public readonly ref return sbyte sealed short sizeof \
     stackalloc static string struct switch this throw true try typeof uint ulong unchecked unsafe ushort using virtual void volatile while ";
 
+/// Types whose short names also exist in other namespaces
+const COMMON_TYPES: &[(&str, &str)] = &[
+    ("System", "Action Attribute Buffer Index Lazy Object Progress Random Range Tuple Type Version"),
+    ("System.Diagnostics", "Debug Process StackTrace Stopwatch Switch Trace"),
+    ("System.Drawing", "Color Point Rectangle Size"),
+    ("System.IO", "Directory File Path"),
+    ("System.Net.Mail", "Attachment"),
+    ("System.Numerics", "Matrix4x4 Plane Quaternion Vector Vector2 Vector3 Vector4"),
+    ("System.Reflection", "Assembly Binder Module Pointer"),
+    ("System.Threading", "Barrier Lock Monitor Semaphore Thread Timer Volatile"),
+    ("System.Timers", "Timer"),
+    (
+        "UnityEngine",
+        "Animation Animator Application Avatar Behaviour Cache Camera Canvas Collider Collision Color Compass Component \
+         Cursor Debug Display Event Flare Font Gizmos Gradient Grid GUI Input Joint Light Material Mesh Motion Object Ping \
+         Physics Plane Pose Projector Quaternion Random Ray Rect Renderer Resolution Screen Security Shader Skybox Social \
+         Space Sprite Terrain Texture Time Touch Tree Vector2 Vector3 Vector4",
+    ),
+    ("UnityEngine.SceneManagement", "Scene"),
+    ("UnityEngine.UI", "Button Dropdown Graphic Image InputField Mask Outline Scrollbar Selectable Shadow Slider Text Toggle"),
+    (
+        "UnityEngine.UIElements",
+        "Align Background Box Button Cursor Foldout Image Justify Label Length ListView Overflow Position Rotate Scale \
+         ScrollView Slider TextElement TextField Toggle Translate Visibility Wrap",
+    ),
+];
+
 /// Makes a name which is allowed in C#. Compilers and tools which hide names create others.
 pub fn identifier(name: &str) -> String {
     let is_start = |c: char| c == '_' || c.is_alphabetic();
@@ -196,7 +223,12 @@ impl<'a> Scope<'a> {
                 };
             }
         }
-        result
+        // Builds do not contain types which the game does not use, but the project of the editor does.
+        let is_missing = |namespace: &str| !candidates.iter().any(|&id| *self.code.get(id).namespace == *namespace);
+        let is_elsewhere = COMMON_TYPES.iter().any(|(namespace, names)| {
+            self.usings.contains(*namespace) && names.split_ascii_whitespace().any(|n| n == name) && is_missing(namespace)
+        });
+        if is_elsewhere && matches!(result, Meaning::Type(_)) { Meaning::Other } else { result }
     }
 
     /// Adds the name of a type in front of one of its members to a text.

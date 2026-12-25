@@ -126,11 +126,7 @@ fn try_handlers(context: &mut Context, graph: &mut Graph, codes: Vec<NodeCode>, 
         scopes: vec![0],
         leaves: HashMap::new(),
     };
-    let is_debug = std::env::var_os("RIPPER_PADS").is_some();
     let result = regions.run(starts, kind == MethodKind::Iterator);
-    if is_debug && result.is_err() {
-        regions.dump(&format!("{result:?}"));
-    }
     result?;
     *graph = Graph { nodes: regions.nodes, scopes: regions.scopes };
     compact(graph);
@@ -207,13 +203,7 @@ impl Regions<'_, '_> {
         let mut inner_first = used.clone();
         inner_first.sort_by_key(|h| std::cmp::Reverse(self.depth(self.parts[*h].body)));
         for &handler in &inner_first {
-            if std::env::var_os("RIPPER_PADS").is_some() {
-                self.dump(&format!("before {handler}"));
-            }
             let result = if self.parts[handler].is_finally { self.remove_copies(handler) } else { Ok(()) };
-            if std::env::var_os("RIPPER_PADS").is_some() {
-                eprintln!("{handler} {result:?}");
-            }
             if result.is_err() {
                 // The copies stay where they are.
                 self.make_catch(handler);
@@ -1140,56 +1130,5 @@ fn read(value: &Expr, result: &mut Vec<VarId>) {
         Expr::Variable(variable) => result.push(*variable),
         Expr::Assign(None, target, inner) if matches!(**target, Expr::Variable(_)) => read(inner, result),
         other => other.parts(&mut |part| read(part, result)),
-    }
-}
-
-// DEBUG
-fn brief(value: &Expr) -> String {
-    match value {
-        Expr::Variable(v) => format!("v{v}"),
-        Expr::Constant(c) => format!("{c:?}"),
-        other => {
-            let mut parts = Vec::new();
-            other.parts(&mut |p| parts.push(brief(p)));
-            let name = match other {
-                Expr::Call(_, m, _) => format!("call {}", m.name),
-                Expr::New(m, ..) => format!("new {:.40}", format!("{:?}", m.owner)),
-                Expr::Field(_, f) => format!("field {}", f.name),
-                other => format!("{other:?}").split(['(', ' ']).next().unwrap_or_default().to_owned(),
-            };
-            format!("{name}({})", parts.join(", "))
-        }
-    }
-}
-
-impl Regions<'_, '_> {
-    fn dump(&self, title: &str) {
-        eprintln!("== {title}; scopes {:?}", self.scopes);
-        for (h, p) in self.parts.iter().enumerate() {
-            let clauses: Vec<_> = p.clauses.iter().map(|c| (c.start, c.scope)).collect();
-            eprintln!(
-                "handler {h}: home {} start {} parent {:?} finally {} body {} around {} {clauses:?}",
-                p.home, p.start, p.parent, p.is_finally, p.body, p.around
-            );
-        }
-        let used = self.used_nodes();
-        for (n, node) in self.nodes.iter().enumerate().filter(|(n, _)| used[*n] || self.codes[*n].context != 0) {
-            let code = &self.codes[n];
-            eprintln!(
-                "{n}: ctx {} throws {:?} scope {:?} leaves {:?} @{:x}",
-                code.context,
-                code.throws,
-                self.scope_of[n],
-                self.leaves.get(&n),
-                node.offset
-            );
-            for s in &node.statements {
-                let mut parts = Vec::new();
-                s.expressions(&mut |e| parts.push(brief(e)));
-                eprintln!("      {}", parts.join("; "));
-            }
-            let end = node.end.expression().map(brief).unwrap_or_default();
-            eprintln!("   -> {} {end} {:?}", format!("{:?}", node.end).split(['(', ' ']).next().unwrap_or_default(), node.end.targets());
-        }
     }
 }

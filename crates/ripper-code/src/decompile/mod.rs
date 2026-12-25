@@ -15,6 +15,7 @@ use crate::names::parameter_names;
 use crate::source::BodySource;
 
 pub(crate) mod access;
+mod casts;
 mod closures;
 pub(crate) mod flow;
 mod handlers;
@@ -32,6 +33,7 @@ mod switches;
 pub(crate) mod tree;
 pub(crate) mod types;
 mod variables;
+mod whole;
 
 use flow::{Simplifier, simplify_expression, variable_assignment};
 use machines::Machine;
@@ -226,17 +228,6 @@ impl Decompiler {
 
     fn restore_machine(&self, context: &mut Context, creation: &machines::Creation, method: &MethodRef) -> Option<Graph> {
         let read = self.read_graph(context, method);
-        if std::env::var_os("RIPPER_MACHINE").is_some() {
-            match &read {
-                Err(error) => eprintln!("MACHINE {}: {error}", self.code.get(self.code.definition(&creation.machine)?).name),
-                Ok((graph, _)) => {
-                    eprintln!("MACHINE {}: read", self.code.get(self.code.definition(&creation.machine)?).name);
-                    for (i, n) in graph.nodes.iter().enumerate() {
-                        eprintln!("  {i} [{}]: {}", n.scope, short(&format!("{:?} => {:?}", n.statements, n.end)));
-                    }
-                }
-            }
-        } // DEBUG
         let (mut graph, _) = read.ok()?;
         match creation.kind {
             Machine::Async => {
@@ -266,15 +257,17 @@ impl Decompiler {
         let mut context = Context { code: &self.code, owner, variables: Vec::new(), parameters: method.parameters.len() };
         let ReadBlock { mut block, is_async, .. } = self.read_block(&mut context, &method)?;
         closures::Closures::new(self, &mut context).run(&mut block);
+        whole::join_fields(&context, &mut block);
         self.use_properties(&context, &mut block);
         polish::polish(&mut context, &mut block);
         if &*method.name == "Finalize" && method.parameters.is_empty() {
             unwrap_finalizer(&mut block);
         }
         let result = if is_async { task_result(&method.result) } else { method.result.clone() };
+        casts::add_casts(&context, &mut block, &result, self.definition(id));
         rules::apply(&context, &mut block, &result);
         pins::add_pins(&mut context, &mut block);
-        let mut constructor_call = if &*method.name == ".ctor" { take_constructor_call(&mut block) } else { None };
+        let mut constructor_call = if &*method.name == ".ctor" { take_constructor_call(&context, &mut block) } else { None };
         if let Some(call) = &mut constructor_call {
             inline_arguments(&context, call, &mut block);
             rules::overload(&context, &call.method, &mut call.arguments);
@@ -472,6 +465,15 @@ fn rename_backing_fields(graph: &mut Graph) {
                 let name: Arc<str> = name.into();
                 Arc::make_mut(field).name = name;
             }
+            if let Expr::New(_, _, members) = part {
+                for member in members {
+                    if let Initializer::Member(name, _) = member
+                        && let Some(property) = name.strip_prefix('<').and_then(|n| n.strip_suffix(">k__BackingField"))
+                    {
+                        *name = property.into();
+                    }
+                }
+            }
         });
     });
 }
@@ -556,37 +558,13 @@ fn inline_arguments(context: &Context, call: &mut ConstructorCall, block: &mut B
 }
 
 /// Removes the call of another constructor from the statements.
-fn take_constructor_call(block: &mut Block) -> Option<ConstructorCall> {
+fn take_constructor_call(context: &Context, block: &mut Block) -> Option<ConstructorCall> {
     let position = block.iter().position(|statement| {
         matches!(statement, Stmt::Expr(Expr::Call(Some(target), method, _))
             if &*method.name == ".ctor" && matches!(**target, Expr::This | Expr::Base))
     })?;
     let Stmt::Expr(Expr::Call(Some(target), method, arguments)) = block.remove(position) else { return None };
-    Some(ConstructorCall { is_base: *target == Expr::Base, method, arguments, position })
-}
-
-/// DEBUG
-pub fn short(text: &str) -> String {
-    let mut result = String::new();
-    let mut rest = text;
-    while let Some(start) = rest.find("FieldRef {").or_else(|| rest.find("MethodRef {")) {
-        result.push_str(&rest[..start]);
-        let part = &rest[start..];
-        let name = part.split("name: \"").nth(1).and_then(|n| n.split('"').next()).unwrap_or("?");
-        result.push_str(name);
-        let mut depth = 0;
-        let end = part.char_indices().find(|(_, c)| match c {
-            '{' => {
-                depth += 1;
-                false
-            }
-            '}' => {
-                depth -= 1;
-                depth == 0
-            }
-            _ => false,
-        });
-        rest = end.map_or("", |(e, _)| &part[e + 1..]);
-    }
-    result + rest
+    // Native code can leave out a constructor in between.
+    let is_base = *target == Expr::Base || context.code.definition(&method.owner) != context.code.definition(&context.owner);
+    Some(ConstructorCall { is_base, method, arguments, position })
 }
