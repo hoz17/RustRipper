@@ -25,6 +25,7 @@ mod library;
 mod loops;
 pub mod machines;
 mod operators;
+mod patterns;
 mod pins;
 mod polish;
 mod rules;
@@ -273,6 +274,9 @@ impl Decompiler {
         }
         let result = if is_async { task_result(&method.result) } else { method.result.clone() };
         casts::add_casts(&context, &mut block, &result, self.definition(id));
+        if matches!(self.source, Source::Arm64(_)) {
+            patterns::restore_patterns(&mut context, &mut block);
+        }
         rules::apply(&context, &mut block, &result);
         pins::add_pins(&mut context, &mut block);
         let mut constructor_call = if &*method.name == ".ctor" { take_constructor_call(&context, &mut block) } else { None };

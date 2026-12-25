@@ -264,6 +264,12 @@ impl Lifter<'_, '_> {
                 if index.is_some() {
                     return Err(gap(&format!("an index in {}", self.name_of(&of))));
                 }
+                // Compilers join the code for classes which have their fields at the same places.
+                if distance(offset).is_ok_and(|offset| self.program.field_at(&of, offset).is_none())
+                    && let Some((_, block)) = self.state.lost.iter().find(|(lost, _)| *lost == object)
+                {
+                    self.mixed.insert(self.flow.code[self.flow.blocks[*block].start].address);
+                }
                 let offset = distance(offset)?;
                 let (start, field) =
                     self.program.field_at(&of, offset).ok_or_else(|| gap(&format!("no field at 0x{offset:x} of {}", self.name_of(&of))))?;
@@ -406,12 +412,36 @@ impl Lifter<'_, '_> {
                 let (a, b) = (self.load_bytes(&a, size, signed)?, self.load_bytes(&b, size, signed)?);
                 self.choose(condition, a, b)?
             }
+            _ if let Some((condition, a, b)) = self.two_places(address) => {
+                let (a, b) = (self.load_bytes(&a, size, None)?, self.load_bytes(&b, size, None)?);
+                self.choose(condition, a, b)?
+            }
             _ => match self.load_runtime(address, size)? {
                 Some(value) => return Ok(value),
                 None => self.load_memory(address, size)?,
             },
         };
         Ok(self.extend(value, size, signed))
+    }
+
+    /// The two addresses if a condition decides between two fields of an object: `is_first ? a.x : a.y`.
+    fn two_places(&self, address: &Value) -> Option<(Expr, Value, Value)> {
+        let (base, offset, Some((index, scale))) = address.location() else { return None };
+        match &base {
+            Value::Expr(object) if !matches!(self.known_type(object), Type::Array(_)) => {}
+            Value::Statics(_) => {}
+            _ => return None,
+        }
+        let mut index = &index;
+        let (condition, a, b) = loop {
+            index = match index {
+                Expr::Cast(Type::Primitive(_), inner) => inner,
+                Expr::Variable(variable) => self.definitions.get(variable)?,
+                Expr::Conditional(condition, a, b) => break (condition, a.as_int()?, b.as_int()?),
+                _ => return None,
+            };
+        };
+        Some(((**condition).clone(), base.moved(offset + a * scale), base.moved(offset + b * scale)))
     }
 
     /// Objects in structures are kept in variables, because they are often used several times.

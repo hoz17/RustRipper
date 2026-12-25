@@ -557,6 +557,13 @@ impl<'a> Lifter<'a, '_> {
         }
         result.caught = first.caught.filter(|_| states.iter().all(|s| s.caught.is_some()));
         result.facts = first.facts.iter().filter(|f| states.iter().all(|s| s.facts.contains(f))).cloned().collect();
+        result.lost = first.lost.iter().filter(|f| states.iter().all(|s| s.lost.contains(f))).cloned().collect();
+        for (object, _) in &first.facts {
+            let is_tested = |facts: &[(Expr, Type)]| facts.iter().any(|(other, _)| other == object);
+            if !is_tested(&result.facts) && states.iter().all(|s| is_tested(&s.facts)) {
+                result.lost.push((object.clone(), block));
+            }
+        }
         Some(result)
     }
 

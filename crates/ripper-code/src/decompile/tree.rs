@@ -13,7 +13,7 @@ pub fn transform_expression(value: &mut Expr, action: &mut dyn FnMut(&mut Expr))
 }
 
 /// Changes all expressions in a block, beginning with the smallest parts.
-pub fn transform_block(block: &mut Block, action: &mut dyn FnMut(&mut Expr)) {
+pub fn transform_block(block: &mut [Stmt], action: &mut dyn FnMut(&mut Expr)) {
     for statement in block {
         statement.expressions_mut(&mut |value| transform_expression(value, action));
         statement.blocks_mut(&mut |inner| transform_block(inner, action));

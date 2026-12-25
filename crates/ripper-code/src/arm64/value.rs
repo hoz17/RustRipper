@@ -153,6 +153,8 @@ pub struct State {
     pub flags: Flags,
     /// Objects whose type was tested
     pub facts: Vec<(Expr, Type)>,
+    /// Objects which have other types on each way to a block, and the block
+    pub lost: Vec<(Expr, usize)>,
     /// Places with values which are not known, because they are different at the start of a block
     pub mixed: BTreeMap<Location, usize>,
     /// Whether this is the code of a `catch`, after the test of the type
@@ -164,7 +166,15 @@ impl Default for State {
         let mut registers = vec![Value::None; REGISTER_COUNT];
         registers[SP as usize] = Value::Stack(0);
         registers[ZR as usize] = Value::Number(0);
-        Self { registers, stack: BTreeMap::new(), flags: Flags::None, facts: Vec::new(), mixed: BTreeMap::new(), caught: None }
+        Self {
+            registers,
+            stack: BTreeMap::new(),
+            flags: Flags::None,
+            facts: Vec::new(),
+            lost: Vec::new(),
+            mixed: BTreeMap::new(),
+            caught: None,
+        }
     }
 }
 

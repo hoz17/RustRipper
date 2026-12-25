@@ -76,6 +76,16 @@ fn bound(statement: &Stmt, declared: &mut HashSet<VarId>) {
 }
 
 fn declare_in(context: &Context, block: &mut Block, declared: &mut HashSet<VarId>) {
+    // `if (!(value is Type name)) return;` declares the name for the statements behind it, too.
+    for statement in block.iter() {
+        if let Stmt::If(condition, ..) = statement {
+            visit_expression(condition, &mut |part| {
+                if let Expr::Is(_, _, Some(variable)) = part {
+                    declared.insert(*variable);
+                }
+            });
+        }
+    }
     let uses: Vec<HashSet<VarId>> = block.iter().map(used).collect();
     let mut places: HashMap<VarId, (usize, usize)> = HashMap::new();
     for (index, variables) in uses.iter().enumerate() {

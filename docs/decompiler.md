@@ -30,8 +30,9 @@ The order is in `Decompiler::read_block` and `Decompiler::decompile` (`decompile
 | 8 | `loops` | IL2CPP only: turns `if (n >= 1) do { … } while (i < n);` into the loop it was |
 | 9 | `polish` | Finds `for`, `foreach`, `using`, `lock`, `??`, texts with values and so on |
 | 10 | `operators` | IL2CPP only: finds the operators of vectors in the calculations with their parts |
-| 11 | `casts`, `rules`, `pins`, `types` | Adds conversions and whatever else C# demands |
-| 12 | `variables` | Chooses names and places the declarations |
+| 11 | `casts`, `patterns` | IL2CPP only: adds the casts which native code does not show, and writes tests as `value is Type name` |
+| 12 | `rules`, `pins`, `types` | Adds conversions and whatever else C# demands |
+| 13 | `variables` | Chooses names and places the declarations |
 
 `names` and `source` then write the file, with the `using` lines it needs.
 
