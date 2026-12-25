@@ -9,6 +9,7 @@ mod language;
 mod preferences;
 #[cfg(feature = "screenshots")]
 mod screenshots;
+mod settings_window;
 mod theme;
 mod tree;
 #[cfg(windows)]

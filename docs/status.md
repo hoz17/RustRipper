@@ -1,6 +1,6 @@
 # Status
 
-State of 2026-12-25, version 0.0.1. Change this file together with the code.
+State of 2026-12-25, version 0.0.2. Change this file together with the code.
 
 ## What works
 

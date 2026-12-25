@@ -9,17 +9,18 @@ use rodio::{Decoder, MixerDeviceSink, Player, Source};
 
 use crate::icons;
 use crate::language::{Words, duration, size};
+use crate::preferences::ViewOptions;
 use crate::theme::Palette;
+use crate::viewer::takes_keys;
 
 /// The device for playing sounds, which is opened when it is needed first.
 #[derive(Default)]
 pub struct Speaker {
     sink: Option<MixerDeviceSink>,
-    pub volume: Option<f32>,
 }
 
 impl Speaker {
-    pub fn player(&mut self) -> Result<Player, String> {
+    pub fn player(&mut self, volume: f32) -> Result<Player, String> {
         if self.sink.is_none() {
             let mut sink = rodio::DeviceSinkBuilder::open_default_sink().map_err(|e| e.to_string())?;
             sink.log_on_drop(false);
@@ -27,7 +28,7 @@ impl Speaker {
         }
         let sink = self.sink.as_ref().ok_or("no device")?;
         let player = Player::connect_new(sink.mixer());
-        player.set_volume(self.volume.unwrap_or(0.8));
+        player.set_volume(volume);
         Ok(player)
     }
 }
@@ -62,18 +63,20 @@ impl SoundInfo {
 pub struct AudioView {
     info: SoundInfo,
     player: Option<Player>,
-    repeat: bool,
+    /// Whether the sound was never shown
+    is_new: bool,
+    volume: f32,
     error: Option<String>,
 }
 
 impl AudioView {
     pub fn new(info: SoundInfo) -> Self {
-        Self { info, player: None, repeat: false, error: None }
+        Self { info, player: None, is_new: true, volume: 0.0, error: None }
     }
 
     fn start(&mut self, speaker: &mut Speaker, at: f32) {
         let result = Decoder::try_from(Cursor::new(self.info.data.clone())).map_err(|e| e.to_string()).and_then(|decoder| {
-            let player = speaker.player()?;
+            let player = speaker.player(self.volume)?;
             player.append(decoder);
             if at > 0.0 {
                 player.try_seek(Duration::from_secs_f32(at)).map_err(|e| e.to_string())?;
@@ -99,8 +102,13 @@ impl AudioView {
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui, palette: &Palette, words: Words, speaker: &mut Speaker) {
-        if self.repeat && self.player.as_ref().is_some_and(Player::empty) {
+    pub fn show(&mut self, ui: &mut Ui, palette: &Palette, words: Words, options: &mut ViewOptions, speaker: &mut Speaker) {
+        self.volume = options.volume;
+        if let Some(player) = &self.player {
+            player.set_volume(self.volume);
+        }
+        let is_first = std::mem::take(&mut self.is_new);
+        if is_first && options.starts_playing || options.repeats && self.player.as_ref().is_some_and(Player::empty) {
             self.start(speaker, 0.0);
         }
         let is_playing = self.player.as_ref().is_some_and(|p| !p.empty() && !p.is_paused());
@@ -108,7 +116,7 @@ impl AudioView {
         if is_playing {
             ui.ctx().request_repaint_after_secs(1.0 / 30.0);
         }
-        if !ui.ctx().text_edit_focused() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Space)) {
+        if takes_keys(ui) && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Space)) {
             self.toggle(speaker);
         }
         ui.add_space(8.0);
@@ -146,16 +154,10 @@ impl AudioView {
             ui.add_space(6.0);
             ui.label(format!("{} / {}", duration(position), duration(self.info.seconds)));
             ui.separator();
-            ui.checkbox(&mut self.repeat, words.pick("Repeat", "Lặp lại"));
+            ui.checkbox(&mut options.repeats, words.pick("Repeat", "Lặp lại"));
             ui.separator();
             ui.label(words.pick("Volume", "Âm lượng"));
-            let mut volume = speaker.volume.unwrap_or(0.8);
-            if ui.add(Slider::new(&mut volume, 0.0..=1.0).show_value(false)).changed() {
-                speaker.volume = Some(volume);
-                if let Some(player) = &self.player {
-                    player.set_volume(volume);
-                }
-            }
+            ui.add(Slider::new(&mut options.volume, 0.0..=1.0).show_value(false));
         });
         ui.add_space(6.0);
         let channels = match self.info.channels {

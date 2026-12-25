@@ -7,8 +7,9 @@ use std::sync::Mutex;
 use rayon::prelude::*;
 use ripper_io::{Error, Result};
 
+use crate::options::ExportOptions;
 use crate::progress::Progress;
-use crate::project::Project;
+use crate::project::{EXTRA_FOLDER, Output, Project};
 
 /// What happened during an export.
 #[derive(Default)]
@@ -18,8 +19,8 @@ pub struct Report {
     pub failed: Vec<(String, String)>,
 }
 
-/// Writes some files of a project with their `.meta` files. The folder is created if it does not exist.
-pub fn export(project: &Project, files: &[usize], folder: &Path, progress: &Progress) -> Result<Report> {
+/// Writes some files of a project. The folder is created if it does not exist.
+pub fn export(project: &Project, files: &[usize], folder: &Path, options: &ExportOptions, progress: &Progress) -> Result<Report> {
     fs::create_dir_all(folder).map_err(|e| Error::new(format!("{}: {e}", folder.display())))?;
     progress.start("Writing files", files.len());
     let report = Mutex::new(Report::default());
@@ -27,13 +28,18 @@ pub fn export(project: &Project, files: &[usize], folder: &Path, progress: &Prog
         if progress.is_cancelled() {
             return;
         }
-        let result =
-            project.render(index).and_then(|outputs| outputs.iter().try_for_each(|output| write(folder, &output.path, &output.data)));
+        let write_all = |outputs: Vec<Output>| outputs.iter().try_for_each(|output| write(folder, &output.path, &output.data));
+        let result = project.render(index, options).and_then(write_all);
+        // The project is complete without the additional file, so it does not matter for the other ones.
+        let extra = project.extra_output(index, options).map(|output| output.and_then(|output| write_all(vec![output])));
         progress.advance();
         let mut report = report.lock().unwrap();
         match result {
             Ok(()) => report.written += 1,
             Err(error) => report.failed.push((project.files[index].path.clone(), error.to_string())),
+        }
+        if let Some(Err(error)) = extra {
+            report.failed.push((format!("{EXTRA_FOLDER}/{}", project.files[index].path), error.to_string()));
         }
     });
     progress.check()?;

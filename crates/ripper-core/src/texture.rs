@@ -6,6 +6,7 @@ use ripper_io::{Bytes, Error, Result, UnityVersion, Value, bail};
 
 use crate::class;
 use crate::game::{AssetId, Game};
+use crate::options::ImageFormat;
 
 /// An image with 4 bytes (red, green, blue, alpha) for each pixel. The first row is the top one.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -84,6 +85,31 @@ impl Image {
         image::ImageEncoder::write_image(encoder, &self.pixels, self.width as u32, self.height as u32, image::ExtendedColorType::Rgba8)
             .map_err(|e| Error::new(format!("PNG: {e}")))?;
         Ok(result)
+    }
+
+    /// The image as a file in a chosen format, and the extension for its name.
+    pub fn encode(&self, format: ImageFormat) -> Result<(&'static str, Vec<u8>)> {
+        use image::{ExtendedColorType, ImageEncoder, codecs};
+        let (width, height) = (self.width as u32, self.height as u32);
+        let mut result = Vec::new();
+        let (extension, written) = match format {
+            ImageFormat::Tga => {
+                let encoder = codecs::tga::TgaEncoder::new(&mut result);
+                ("tga", encoder.write_image(&self.pixels, width, height, ExtendedColorType::Rgba8))
+            }
+            ImageFormat::Bmp => {
+                let encoder = codecs::bmp::BmpEncoder::new(&mut result);
+                ("bmp", encoder.write_image(&self.pixels, width, height, ExtendedColorType::Rgba8))
+            }
+            ImageFormat::Jpeg if !self.has_transparency() => {
+                let pixels: Vec<u8> = self.pixels.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
+                let encoder = codecs::jpeg::JpegEncoder::new_with_quality(&mut result, 95);
+                ("jpg", encoder.write_image(&pixels, width, height, ExtendedColorType::Rgb8))
+            }
+            ImageFormat::Png | ImageFormat::Jpeg => return Ok(("png", self.to_png()?)),
+        };
+        written.map_err(|e| Error::new(format!("{extension}: {e}")))?;
+        Ok((extension, result))
     }
 }
 
@@ -638,5 +664,21 @@ mod tests {
         let part = image.cropped(-1, 1, 3, 2);
         assert_eq!(part.pixels.iter().filter(|&&p| p == 9).count(), 8);
         assert_eq!(part.pixels[4..12], [9; 8]);
+    }
+
+    #[test]
+    fn images_are_written_in_every_format() {
+        let mut picture = Image { width: 8, height: 8, pixels: [200, 100, 50, 255].repeat(64) };
+        let formats = [(ImageFormat::Png, "png"), (ImageFormat::Tga, "tga"), (ImageFormat::Bmp, "bmp"), (ImageFormat::Jpeg, "jpg")];
+        for (format, extension) in formats {
+            let (written, data) = picture.encode(format).unwrap();
+            assert_eq!(written, extension);
+            let read =
+                image::load_from_memory_with_format(&data, image::ImageFormat::from_extension(extension).unwrap()).unwrap().to_rgba8();
+            assert_eq!(read.dimensions(), (8, 8));
+            assert!(read.iter().zip(&picture.pixels).all(|(a, b)| a.abs_diff(*b) < 4), "{extension}");
+        }
+        picture.pixels[3] = 0;
+        assert_eq!(picture.encode(ImageFormat::Jpeg).unwrap().0, "png");
     }
 }

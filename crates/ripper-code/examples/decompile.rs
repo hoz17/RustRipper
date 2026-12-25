@@ -15,7 +15,7 @@ use ripper_core::{Game, Progress};
 fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let progress = Progress::default();
-    let game = Game::open(&[&arguments[0]], &progress).expect("game");
+    let game = Game::open(&[&arguments[0]], None, &progress).expect("game");
     let source = GameSource::read(&game, &progress).expect("code");
     let code = source.code.clone();
     let decompiler = match source.origin {

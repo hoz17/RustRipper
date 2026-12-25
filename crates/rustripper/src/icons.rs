@@ -137,15 +137,22 @@ pub enum Symbol {
     CloseFolders,
     Sun,
     Moon,
+    Gear,
+    Filter,
 }
 
 /// A button with a symbol instead of a text.
 pub fn button(ui: &mut Ui, symbol: Symbol, hint: &str) -> Response {
+    toggle_button(ui, symbol, hint, None)
+}
+
+/// A button with a symbol which has another color while something is turned on.
+pub fn toggle_button(ui: &mut Ui, symbol: Symbol, hint: &str, active: Option<Color32>) -> Response {
     let height = ui.spacing().interact_size.y;
     let (rect, response) = ui.allocate_exact_size(vec2(height, height), Sense::click());
     let visuals = ui.style().interact(&response);
     ui.painter().rect(rect, visuals.corner_radius, visuals.weak_bg_fill, visuals.bg_stroke, StrokeKind::Inside);
-    let (painter, center, color) = (ui.painter(), rect.center(), visuals.fg_stroke.color);
+    let (painter, center, color) = (ui.painter(), rect.center(), active.unwrap_or(visuals.fg_stroke.color));
     let stroke = Stroke::new(1.5, color);
     let line = |points: &[(f32, f32)]| {
         painter.add(Shape::line(points.iter().map(|&(x, y)| center + vec2(x, y)).collect(), stroke));
@@ -168,14 +175,28 @@ pub fn button(ui: &mut Ui, symbol: Symbol, hint: &str) -> Response {
                 line(&[(cos * 5.2, sin * 5.2), (cos * 7.2, sin * 7.2)]);
             }
         }
+        Symbol::Filter => {
+            line(&[(-5.5, -5.0), (5.5, -5.0), (1.5, 0.5), (1.5, 5.5), (-1.5, 4.0), (-1.5, 0.5), (-5.5, -5.0), (5.5, -5.0)]);
+        }
+        Symbol::Gear => {
+            painter.circle_stroke(center, 2.2, stroke);
+            painter.circle_stroke(center, 5.0, stroke);
+            for step in 0..8 {
+                let (sin, cos) = (step as f32 * std::f32::consts::FRAC_PI_4 + 0.39).sin_cos();
+                line(&[(cos * 5.0, sin * 5.0), (cos * 7.2, sin * 7.2)]);
+            }
+        }
         Symbol::Moon => {
             // The outer edge is a part of a circle, and the inner one a part of a circle beside it.
             let arc = |x: f32, radius: f32, from: f32, to: f32| {
                 (0..=16).map(move |i| from + (to - from) * i as f32 / 16.0).map(move |a: f32| (x + a.cos() * radius, a.sin() * radius))
             };
-            let points: Vec<_> = arc(0.0, 6.0, -1.1, -5.18).chain(arc(4.2, 5.55, 1.837, 4.446)).map(|(x, y)| center + vec2(x, y)).collect();
-            painter.add(Shape::closed_line(points, stroke));
+            // The ends are so sharp that one closed line would have long spikes there.
+            for points in [arc(0.0, 6.0, -1.1, -5.18).collect::<Vec<_>>(), arc(4.2, 5.55, 1.837, 4.446).collect()] {
+                line(&points);
+            }
         }
     }
+    response.widget_info(|| eframe::egui::WidgetInfo::labeled(eframe::egui::Role::Button, ui.is_enabled(), hint));
     if hint.is_empty() { response } else { response.on_hover_text(hint) }
 }

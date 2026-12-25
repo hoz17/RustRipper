@@ -94,7 +94,9 @@ enum Found {
 
 impl Game {
     /// Opens a folder, an archive such as an APK, or single files.
-    pub fn open(paths: &[impl AsRef<Path>], progress: &Progress) -> Result<Game> {
+    ///
+    /// The version is used if no file contains the version of Unity.
+    pub fn open(paths: &[impl AsRef<Path>], version: Option<UnityVersion>, progress: &Progress) -> Result<Game> {
         progress.start("Finding files", 0);
         let mut files = Vec::new();
         let mut name = String::new();
@@ -145,7 +147,7 @@ impl Game {
             let reason = game.problems.first().map(|p| format!(". The first problem: {p}")).unwrap_or_default();
             return Err(Error::new(format!("there are no Unity files here{reason}")));
         }
-        game.link();
+        game.link(version.unwrap_or(UnityVersion::new(2022, 3, 0)));
         Ok(game)
     }
 
@@ -171,10 +173,9 @@ impl Game {
         }
     }
 
-    fn link(&mut self) {
+    fn link(&mut self, default_version: UnityVersion) {
         self.files.sort_by_cached_key(|f| (f.bundle.clone(), natural_key(&f.path)));
-        self.version =
-            self.files.iter().map(|f| f.content.version).filter(|v| !v.is_stripped()).max().unwrap_or(UnityVersion::new(2022, 3, 0));
+        self.version = self.files.iter().map(|f| f.content.version).filter(|v| !v.is_stripped()).max().unwrap_or(default_version);
         let mut names = HashMap::new();
         for (index, file) in self.files.iter().enumerate() {
             names.entry(fix_file_name(&file.name)).or_insert(index as u32);
@@ -535,7 +536,7 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("rustripper-test-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("readme.bin"), b"nothing").unwrap();
-        let result = Game::open(&[&folder], &Progress::default());
+        let result = Game::open(&[&folder], None, &Progress::default());
         std::fs::remove_dir_all(&folder).unwrap();
         assert!(result.err().unwrap().to_string().contains("no Unity files"));
     }

@@ -6,7 +6,7 @@ use ripper_core::{Game, Progress, ScriptTypes, class};
 
 fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
-    let mut game = Game::open(&arguments[..1], &Progress::default()).unwrap();
+    let mut game = Game::open(&arguments[..1], None, &Progress::default()).unwrap();
     let source = GameSource::read(&game, &Progress::default()).unwrap();
     source.connect(&mut game);
     let finder = ScriptTypeFinder::new(source.code.clone(), game.version);

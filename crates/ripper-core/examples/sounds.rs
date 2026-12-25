@@ -7,7 +7,7 @@ use ripper_core::{Game, Progress, audio, class};
 
 fn main() -> ripper_io::Result<()> {
     let arguments: Vec<_> = std::env::args().skip(1).collect();
-    let game = Game::open(&arguments[..1], &Progress::default())?;
+    let game = Game::open(&arguments[..1], None, &Progress::default())?;
     let start = std::time::Instant::now();
     let ids: Vec<_> = game.assets().filter(|&id| game.class_id(id) == class::AUDIO_CLIP).collect();
     let results: Vec<_> = ids

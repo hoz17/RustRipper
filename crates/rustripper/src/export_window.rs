@@ -8,6 +8,7 @@ use std::sync::mpsc::{Receiver, channel};
 use eframe::egui::{self, Id, Modal, RichText, Ui, vec2};
 use ripper_core::Progress;
 use ripper_core::export::{Report, export};
+use ripper_core::options::Choice;
 use ripper_core::project::{FileKind, Project};
 
 use crate::icons;
@@ -24,6 +25,8 @@ pub struct ExportWindow {
     excluded: HashSet<FileKind>,
     folder: Option<PathBuf>,
     state: State,
+    /// Whether the settings should be shown, which is taken by the app
+    pub wants_settings: bool,
 }
 
 enum State {
@@ -34,9 +37,17 @@ enum State {
 }
 
 impl ExportWindow {
-    pub fn new(project: &Project, scope: String, files: Vec<usize>, preferences: &Preferences) -> Self {
+    /// `wanted` are the kinds of files which are selected at first, or nothing for those of the settings.
+    pub fn new(project: &Project, scope: String, files: Vec<usize>, wanted: &[FileKind], preferences: &Preferences) -> Self {
         let counts = kind_counts(project, &files);
-        Self { scope, files, counts, excluded: HashSet::new(), folder: preferences.export_folder.clone(), state: State::Choosing }
+        // A filter in the tree is a better guess than the settings.
+        let excluded = if wanted.is_empty() {
+            preferences.excluded.iter().copied().collect()
+        } else {
+            counts.iter().map(|c| c.0).filter(|kind| !wanted.contains(kind)).collect()
+        };
+        let folder = preferences.export_folder.clone();
+        Self { scope, files, counts, excluded, folder, state: State::Choosing, wants_settings: false }
     }
 
     /// Returns false when the window is closed.
@@ -96,6 +107,9 @@ impl ExportWindow {
         });
         if let State::Running(_, receiver) = &self.state {
             if let Ok(result) = receiver.try_recv() {
+                if let (true, true, Some(folder)) = (result.is_ok(), preferences.shows_exported, &self.folder) {
+                    open_folder(folder);
+                }
                 self.state = result.map_or_else(State::Failed, State::Finished);
             }
             return true;
@@ -139,6 +153,17 @@ impl ExportWindow {
             let text = self.folder.as_ref().map(|f| f.display().to_string());
             ui.add(egui::Label::new(text.unwrap_or_else(|| words.pick("No folder chosen", "Chưa chọn thư mục").to_owned())).truncate());
         });
+        ui.horizontal(|ui| {
+            let options = &preferences.export;
+            let mut texts = vec![format!("{} {}", words.pick("Textures:", "Texture:"), options.images.code().to_uppercase())];
+            let sounds = if options.audio == Default::default() { words.pick("original", "gốc") } else { "WAV" };
+            texts.push(format!("{} {sounds}", words.pick("Sounds:", "Âm thanh:")));
+            if !options.has_meta_files {
+                texts.push(words.pick("without .meta", "không có .meta").to_owned());
+            }
+            ui.weak(texts.join(" · "));
+            self.wants_settings |= ui.link(words.pick("Change…", "Thay đổi…")).clicked();
+        });
         let is_filled = self.folder.as_ref().and_then(|f| std::fs::read_dir(f).ok()).is_some_and(|mut entries| entries.next().is_some());
         if is_filled {
             let text = words.pick(
@@ -164,26 +189,27 @@ impl ExportWindow {
     fn start(&mut self, ctx: &egui::Context, project: &Arc<Project>, preferences: &mut Preferences) {
         let Some(folder) = self.folder.clone() else { return };
         preferences.export_folder = Some(folder.clone());
-        preferences.save();
+        let (options, threads) = (preferences.export.clone(), preferences.threads);
         let files: Vec<usize> = self.files.iter().copied().filter(|&f| !self.excluded.contains(&project.files[f].kind)).collect();
         let (sender, receiver) = channel();
         let progress = Progress::default();
         let (project, ctx, thread_progress) = (project.clone(), ctx.clone(), progress.clone());
         std::thread::spawn(move || {
-            let _ = sender.send(export(&project, &files, &folder, &thread_progress).map_err(|e| e.to_string()));
+            let result = Preferences::with_threads(threads, || export(&project, &files, &folder, &options, &thread_progress));
+            let _ = sender.send(result.map_err(|e| e.to_string()));
             ctx.request_repaint();
         });
         self.state = State::Running(progress, receiver);
     }
 }
 
-fn choose_folder(start: Option<&PathBuf>) -> Option<PathBuf> {
+pub fn choose_folder(start: Option<&PathBuf>) -> Option<PathBuf> {
     let dialog = rfd::FileDialog::new();
     let dialog = if let Some(start) = start.filter(|s| s.is_dir()) { dialog.set_directory(start) } else { dialog };
     dialog.pick_folder()
 }
 
-fn open_folder(folder: &PathBuf) {
+pub fn open_folder(folder: &PathBuf) {
     let program = if cfg!(windows) {
         "explorer"
     } else if cfg!(target_os = "macos") {

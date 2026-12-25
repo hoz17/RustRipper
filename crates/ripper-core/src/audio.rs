@@ -35,6 +35,74 @@ fn clip_data(game: &Game, clip: &Value) -> Result<Bytes> {
     Ok(data)
 }
 
+/// Converts a sound to a WAV file. Formats which cannot be decoded, such as those of trackers, stay as they are.
+pub fn to_wave(sound: Sound) -> Result<Sound> {
+    use symphonia::core::{audio::SampleBuffer, errors::Error as DecodeError, formats::FormatOptions, io::MediaSourceStream, probe::Hint};
+    if !["ogg", "mp3", "m4a"].contains(&sound.extension) {
+        return Ok(sound);
+    }
+    let failed = |error: DecodeError| Error::new(format!("{}: {error}", sound.extension));
+    let source = MediaSourceStream::new(Box::new(std::io::Cursor::new(sound.data.clone())), Default::default());
+    let mut hint = Hint::new();
+    hint.with_extension(sound.extension);
+    let options = FormatOptions { enable_gapless: true, ..Default::default() };
+    let mut format = symphonia::default::get_probe().format(&hint, source, &options, &Default::default()).map_err(failed)?.format;
+    let track = format.default_track().ok_or_else(|| Error::new("the sound has no track"))?;
+    let id = track.id;
+    let mut decoder = symphonia::default::get_codecs().make(&track.codec_params, &Default::default()).map_err(failed)?;
+    let mut samples: Vec<i16> = Vec::new();
+    let (mut channels, mut sample_rate) = (0, 0);
+    loop {
+        let packet = match format.next_packet() {
+            Ok(packet) => packet,
+            // This is how the end of the file is reported.
+            Err(DecodeError::IoError(error)) if error.kind() == std::io::ErrorKind::UnexpectedEof => break,
+            Err(error) => return Err(failed(error)),
+        };
+        if packet.track_id() != id {
+            continue;
+        }
+        match decoder.decode(&packet) {
+            Ok(part) => {
+                (channels, sample_rate) = (part.spec().channels.count(), part.spec().rate);
+                let mut buffer = SampleBuffer::<i16>::new(part.capacity() as u64, *part.spec());
+                buffer.copy_interleaved_ref(part);
+                samples.extend(buffer.samples());
+            }
+            // A damaged part does not make the others useless.
+            Err(DecodeError::DecodeError(_)) => {}
+            Err(error) => return Err(failed(error)),
+        }
+    }
+    if channels == 0 {
+        bail!("the sound is empty");
+    }
+    Ok(Sound { extension: "wav", data: wave_file(1, 16, channels, sample_rate, &wave_samples(&samples)).into() })
+}
+
+fn wave_samples(samples: &[i16]) -> Vec<u8> {
+    samples.iter().flat_map(|s| s.to_le_bytes()).collect()
+}
+
+/// A WAV file with samples of all channels one after the other.
+fn wave_file(format: u16, bits: u16, channels: usize, sample_rate: u32, data: &[u8]) -> Vec<u8> {
+    let frame = channels as u16 * (bits / 8);
+    let mut file = Vec::with_capacity(data.len() + 44);
+    file.extend(b"RIFF");
+    file.extend((data.len() as u32 + 36).to_le_bytes());
+    file.extend(b"WAVEfmt \x10\0\0\0");
+    file.extend(format.to_le_bytes());
+    file.extend((channels as u16).to_le_bytes());
+    file.extend(sample_rate.to_le_bytes());
+    file.extend((sample_rate * u32::from(frame)).to_le_bytes());
+    file.extend(frame.to_le_bytes());
+    file.extend(bits.to_le_bytes());
+    file.extend(b"data");
+    file.extend((data.len() as u32).to_le_bytes());
+    file.extend(data);
+    file
+}
+
 /// Detects the format of a sound and converts it if other programs cannot open it.
 pub fn decode(data: Bytes) -> Result<Sound> {
     let extension = match data.as_ref() {
@@ -142,28 +210,13 @@ fn decode_sound_bank(data: &[u8]) -> Result<Sound> {
 
 impl Stream {
     fn wave(&self, format: u16, bits: u16, data: &[u8]) -> Vec<u8> {
-        let frame = self.channels as u16 * (bits / 8);
         // The data is padded to a multiple of 32 bytes.
-        let length = data.len().min(self.samples * usize::from(frame));
-        let mut file = Vec::with_capacity(length + 44);
-        file.extend(b"RIFF");
-        file.extend((length as u32 + 36).to_le_bytes());
-        file.extend(b"WAVEfmt \x10\0\0\0");
-        file.extend(format.to_le_bytes());
-        file.extend((self.channels as u16).to_le_bytes());
-        file.extend(self.sample_rate.to_le_bytes());
-        file.extend((self.sample_rate * u32::from(frame)).to_le_bytes());
-        file.extend(frame.to_le_bytes());
-        file.extend(bits.to_le_bytes());
-        file.extend(b"data");
-        file.extend((length as u32).to_le_bytes());
-        file.extend(&data[..length]);
-        file
+        let length = data.len().min(self.samples * self.channels * usize::from(bits / 8));
+        wave_file(format, bits, self.channels, self.sample_rate, &data[..length])
     }
 
     fn wave_16(&self, samples: &[i16]) -> Vec<u8> {
-        let data: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
-        self.wave(1, 16, &data)
+        self.wave(1, 16, &wave_samples(samples))
     }
 
     /// Every channel has blocks of 36 bytes, which contain 64 samples.

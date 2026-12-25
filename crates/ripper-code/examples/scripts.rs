@@ -8,7 +8,7 @@ use ripper_core::{Game, Progress, class};
 
 fn main() {
     let mut arguments = std::env::args().skip(1);
-    let mut game = Game::open(&[arguments.next().expect("the path of a game")], &Progress::default()).unwrap();
+    let mut game = Game::open(&[arguments.next().expect("the path of a game")], None, &Progress::default()).unwrap();
     let start = Instant::now();
     let source = GameSource::read(&game, &Progress::default()).unwrap();
     println!("{} types in {:?}", source.code.types.len(), start.elapsed());

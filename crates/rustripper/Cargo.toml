@@ -30,6 +30,9 @@ serde_json.workspace = true
 rayon.workspace = true
 skrifa = "0.49"
 
+[dev-dependencies]
+egui_kittest = "0.38.1"
+
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62.2", features = [
     "Win32_Foundation",

@@ -9,6 +9,7 @@ pub mod game;
 pub mod mesh;
 pub mod model;
 pub mod names;
+pub mod options;
 pub mod outline;
 pub mod progress;
 pub mod project;

@@ -1,0 +1,119 @@
+//! What can be chosen about opening and exporting games. The window and the command line have the same choices.
+
+use ripper_io::UnityVersion;
+
+/// Something which can be chosen from a list. Each choice has a name for files and for the command line.
+pub trait Choice: Copy + PartialEq + 'static {
+    const ALL: &'static [(Self, &'static str)];
+
+    fn code(self) -> &'static str {
+        Self::ALL.iter().find(|(choice, _)| *choice == self).map_or("", |(_, code)| code)
+    }
+
+    fn from_code(code: &str) -> Option<Self> {
+        Self::ALL.iter().find(|(_, c)| c.eq_ignore_ascii_case(code)).map(|(choice, _)| *choice)
+    }
+}
+
+/// How much of the scripts is created
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ScriptDetail {
+    /// No scripts at all
+    None,
+    /// Types with their members, but without the code of methods
+    Declarations,
+    #[default]
+    Full,
+}
+
+impl Choice for ScriptDetail {
+    const ALL: &'static [(Self, &'static str)] = &[(Self::Full, "full"), (Self::Declarations, "declarations"), (Self::None, "none")];
+}
+
+/// Where the assets of bundles are placed. Other assets do not have their original folders.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Folders {
+    /// The folders of the original project, if the bundle knows them
+    #[default]
+    Original,
+    /// One folder for each type of asset
+    Types,
+}
+
+impl Choice for Folders {
+    const ALL: &'static [(Self, &'static str)] = &[(Self::Original, "original"), (Self::Types, "types")];
+}
+
+/// Choices which decide what the project contains. They are needed when a game is opened.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OpenOptions {
+    pub scripts: ScriptDetail,
+    pub folders: Folders,
+    /// The version of Unity for games whose files do not contain it
+    pub version: Option<UnityVersion>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ImageFormat {
+    #[default]
+    Png,
+    Tga,
+    Bmp,
+    /// Images with transparent parts are written as PNG files, because JPEG files cannot contain them.
+    Jpeg,
+}
+
+impl Choice for ImageFormat {
+    const ALL: &'static [(Self, &'static str)] = &[(Self::Png, "png"), (Self::Tga, "tga"), (Self::Bmp, "bmp"), (Self::Jpeg, "jpg")];
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AudioFormat {
+    /// The data of the game, which is only converted if other programs could not open it
+    #[default]
+    Original,
+    Wav,
+}
+
+impl Choice for AudioFormat {
+    const ALL: &'static [(Self, &'static str)] = &[(Self::Original, "original"), (Self::Wav, "wav")];
+}
+
+/// Choices about the exported files
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExportOptions {
+    pub images: ImageFormat,
+    pub audio: AudioFormat,
+    /// Whether files get a `.meta` file. Unity needs them to find the files which others refer to.
+    pub has_meta_files: bool,
+    /// Whether sprites are also cut out as images
+    pub has_sprite_images: bool,
+    /// Whether meshes are also written as OBJ files
+    pub has_mesh_models: bool,
+}
+
+impl Default for ExportOptions {
+    fn default() -> Self {
+        Self {
+            images: ImageFormat::Png,
+            audio: AudioFormat::Original,
+            has_meta_files: true,
+            has_sprite_images: false,
+            has_mesh_models: false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn choices_are_found_by_their_names() {
+        for (format, code) in ImageFormat::ALL {
+            assert_eq!((ImageFormat::from_code(code), format.code()), (Some(*format), *code));
+        }
+        assert_eq!(ScriptDetail::from_code("FULL"), Some(ScriptDetail::Full));
+        assert_eq!(AudioFormat::from_code("ogg"), None);
+    }
+}

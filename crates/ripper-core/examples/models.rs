@@ -11,7 +11,7 @@ fn main() -> ripper_io::Result<()> {
     let arguments: Vec<_> = std::env::args().skip(1).collect();
     let progress = Progress::default();
     let start = std::time::Instant::now();
-    let project = Project::new(Arc::new(Game::open(&arguments[..1], &progress)?), None, &progress)?;
+    let project = Project::new(Arc::new(Game::open(&arguments[..1], None, &progress)?), None, Default::default(), &progress)?;
     println!("{} files after {:?}", project.files.len(), start.elapsed());
     let files: Vec<_> = project.files.iter().filter(|f| matches!(f.kind, FileKind::Prefab | FileKind::Scene)).collect();
     let mut lines: Vec<(usize, String)> = files

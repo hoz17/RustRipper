@@ -7,7 +7,9 @@ use eframe::egui::{self, Align, Color32, FontId, Key, Rect, Sense, Ui, Vec2, pos
 use crate::highlight::{Language, LineState, Token, highlight};
 use crate::icons::{self, Symbol};
 use crate::language::Words;
+use crate::preferences::ViewOptions;
 use crate::theme::Palette;
+use crate::viewer::takes_keys;
 
 pub struct TextView {
     text: String,
@@ -26,7 +28,6 @@ pub struct TextView {
 
 /// Lines with embedded data can have millions of characters.
 const MAX_LINE: usize = 3000;
-const FONT_SIZE: f32 = 13.0;
 
 impl TextView {
     pub fn new(text: String, language: Language) -> Self {
@@ -133,16 +134,16 @@ impl TextView {
         ui.add_space(4.0);
     }
 
-    pub fn show(&mut self, ui: &mut Ui, palette: &Palette, words: Words) {
+    pub fn show(&mut self, ui: &mut Ui, palette: &Palette, words: Words, options: &ViewOptions) {
         if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::F)) {
             self.is_searching = true;
         }
         if self.is_searching {
             self.show_search(ui, words);
         }
-        let font = FontId::monospace(FONT_SIZE);
+        let font = FontId::monospace(options.code_size);
         let (width, height) = ui.ctx().fonts_mut(|f| (f.glyph_width(&font, '0'), f.row_height(&font) + 3.0));
-        let numbers = width * (self.lines.len().to_string().len().max(3) as f32) + 28.0;
+        let numbers = if options.has_line_numbers { width * (self.lines.len().to_string().len().max(3) as f32) + 28.0 } else { 6.0 };
         ui.spacing_mut().item_spacing = Vec2::ZERO;
         let mut area = egui::ScrollArea::both().auto_shrink(false).id_salt("text");
         if let Some(line) = self.scroll_to.take() {
@@ -170,18 +171,20 @@ impl TextView {
                 let job = self.layout(line, &font, palette);
                 let galley = painter.layout_job(job);
                 painter.galley(pos2(rect.left() + numbers, rect.top() + 1.5), galley, palette.text);
-                // The numbers stay in place when the text is moved to the side.
-                let left = visible.left();
-                let gutter = Rect::from_min_max(pos2(left, rect.top()), pos2(left + numbers - 12.0, rect.bottom()));
-                painter.rect_filled(gutter, 0.0, palette.background);
-                let number_color = if is_selected { palette.text } else { palette.muted };
-                painter.text(
-                    pos2(gutter.right() - 8.0, rect.center().y),
-                    egui::Align2::RIGHT_CENTER,
-                    line + 1,
-                    FontId::monospace(FONT_SIZE - 1.0),
-                    number_color,
-                );
+                if options.has_line_numbers {
+                    // The numbers stay in place when the text is moved to the side.
+                    let left = visible.left();
+                    let gutter = Rect::from_min_max(pos2(left, rect.top()), pos2(left + numbers - 12.0, rect.bottom()));
+                    painter.rect_filled(gutter, 0.0, palette.background);
+                    let number_color = if is_selected { palette.text } else { palette.muted };
+                    painter.text(
+                        pos2(gutter.right() - 8.0, rect.center().y),
+                        egui::Align2::RIGHT_CENTER,
+                        line + 1,
+                        FontId::monospace(options.code_size - 1.0),
+                        number_color,
+                    );
+                }
                 if ui.rect_contains_pointer(rect) {
                     hovered_line = Some(line);
                 }
@@ -211,7 +214,7 @@ impl TextView {
         if let (true, Some(line), Some((start, _))) = (is_dragging, hovered_line, self.selection) {
             self.selection = Some((start, line));
         }
-        if !ui.ctx().text_edit_focused() {
+        if takes_keys(ui) {
             if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::A)) {
                 self.selection = Some((0, self.lines.len() - 1));
             }
@@ -276,8 +279,8 @@ impl HexView {
         Self { data }
     }
 
-    pub fn show(&self, ui: &mut Ui, palette: &Palette) {
-        let font = FontId::monospace(FONT_SIZE);
+    pub fn show(&self, ui: &mut Ui, palette: &Palette, letter_size: f32) {
+        let font = FontId::monospace(letter_size);
         let height = ui.ctx().fonts_mut(|f| f.row_height(&font)) + 3.0;
         ui.spacing_mut().item_spacing = Vec2::ZERO;
         egui::ScrollArea::both().auto_shrink(false).id_salt("bytes").show_rows(ui, height, self.data.len().div_ceil(16), |ui, range| {

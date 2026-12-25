@@ -10,7 +10,7 @@ use ripper_core::{Game, Progress};
 fn main() {
     let mut arguments = std::env::args().skip(1);
     let path = arguments.next().expect("the path of a game");
-    let game = Game::open(&[path], &Progress::default()).unwrap();
+    let game = Game::open(&[path], None, &Progress::default()).unwrap();
     let start = Instant::now();
     let metadata = Metadata::read(game.code.metadata.clone().expect("metadata"), game.version).unwrap();
     println!("{:?}, {} types, {} methods, {:?}", metadata.format, metadata.types.len(), metadata.methods.len(), start.elapsed());

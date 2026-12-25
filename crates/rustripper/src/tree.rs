@@ -16,7 +16,8 @@ pub struct Node {
     pub children: Vec<usize>,
     /// The number of the file, or nothing for folders.
     pub file: Option<usize>,
-    /// The number of files in a folder and the folders in it.
+    kind: Option<FileKind>,
+    /// The number of files in a folder and the folders in it, without those which are filtered out.
     pub count: usize,
 }
 
@@ -34,7 +35,11 @@ pub struct Tree {
     rows: Vec<Row>,
     pub selected: usize,
     pub filter: String,
-    applied_filter: String,
+    /// The kinds of files which are shown. All of them are shown if it is empty.
+    pub kinds: Vec<FileKind>,
+    applied_filter: (String, Vec<FileKind>),
+    /// Folders which were closed while there is a filter. All others are open then.
+    closed: HashSet<usize>,
     scroll_to_selected: bool,
     /// How far the tree was scrolled in the last frame.
     offset: f32,
@@ -51,21 +56,22 @@ pub enum TreeAction {
 
 impl Tree {
     pub fn new(project: &Project) -> Self {
-        Self::from_paths(project.files.iter().map(|f| f.path.as_str()))
+        Self::from_paths(project.files.iter().map(|f| (f.path.as_str(), f.kind)))
     }
 
-    fn from_paths<'a>(paths: impl Iterator<Item = &'a str>) -> Self {
+    fn from_paths<'a>(paths: impl Iterator<Item = (&'a str, FileKind)>) -> Self {
         let node = |name: &str, path: &str, parent| Node {
             name: name.to_owned(),
             path: path.to_owned(),
             parent,
             children: Vec::new(),
             file: None,
+            kind: None,
             count: 0,
         };
         let mut nodes = vec![node("", "", ROOT)];
         let mut folders: HashMap<String, usize> = HashMap::new();
-        for (index, path) in paths.enumerate() {
+        for (index, (path, kind)) in paths.enumerate() {
             let (mut parent, mut start) = (ROOT, 0);
             while let Some(length) = path[start..].find('/') {
                 let folder = &path[..start + length];
@@ -83,15 +89,10 @@ impl Tree {
             }
             let mut file = node(&path[start..], path, parent);
             file.file = Some(index);
-            file.count = 1;
+            file.kind = Some(kind);
             nodes.push(file);
             let new = nodes.len() - 1;
             nodes[parent].children.push(new);
-        }
-        // Children always come after their parents.
-        for index in (1..nodes.len()).rev() {
-            let (count, parent) = (nodes[index].count, nodes[index].parent);
-            nodes[parent].count += count;
         }
         let keys: Vec<(bool, String)> = nodes.iter().map(|n| (n.file.is_some(), n.name.to_lowercase())).collect();
         for node in &mut nodes {
@@ -103,25 +104,39 @@ impl Tree {
             rows: Vec::new(),
             selected: ROOT,
             filter: String::new(),
-            applied_filter: String::new(),
+            kinds: Vec::new(),
+            applied_filter: Default::default(),
+            closed: HashSet::new(),
             scroll_to_selected: false,
             offset: 0.0,
         };
         if let Some(&assets) = result.nodes[ROOT].children.iter().find(|&&c| result.nodes[c].name == "Assets") {
             result.open.insert(assets);
         }
-        result.update_rows();
+        result.apply_filter();
         result
     }
 
-    /// The number of files which have the name which is searched.
-    pub fn shown_files(&self) -> usize {
-        self.rows.iter().filter(|r| self.nodes[r.node].file.is_some()).count()
+    /// Whether only some of the files are shown
+    pub fn is_filtered(&self) -> bool {
+        !self.applied_filter.0.is_empty() || !self.applied_filter.1.is_empty()
+    }
+
+    /// What a folder contains, without the files which are filtered out
+    pub fn shown_children(&self, node: usize) -> Vec<usize> {
+        self.nodes[node].children.iter().copied().filter(|&child| self.nodes[child].count > 0).collect()
+    }
+
+    /// The kinds of all files with their numbers, whether they are shown or not
+    pub fn kind_counts(&self) -> HashMap<FileKind, usize> {
+        let mut result = HashMap::new();
+        self.nodes.iter().filter_map(|n| n.kind).for_each(|kind| *result.entry(kind).or_default() += 1);
+        result
     }
 
     /// All files in a folder and the folders in it.
     pub fn files_below(&self, node: usize) -> Vec<usize> {
-        let mut result = Vec::with_capacity(self.nodes[node].count);
+        let mut result = Vec::new();
         let mut waiting = vec![node];
         while let Some(node) = waiting.pop() {
             result.extend(self.nodes[node].file);
@@ -136,10 +151,12 @@ impl Tree {
         let mut parent = self.nodes[node].parent;
         while parent != ROOT {
             self.open.insert(parent);
+            self.closed.remove(&parent);
             parent = self.nodes[parent].parent;
         }
         if self.nodes[node].file.is_none() {
             self.open.insert(node);
+            self.closed.remove(&node);
         }
         self.scroll_to_selected = true;
         self.update_rows();
@@ -151,42 +168,48 @@ impl Tree {
     }
 
     pub fn close_all(&mut self) {
-        self.open.clear();
+        if self.is_filtered() {
+            self.closed = (1..self.nodes.len()).filter(|&n| self.nodes[n].file.is_none()).collect();
+        } else {
+            self.open.clear();
+        }
+        self.update_rows();
+    }
+
+    /// Finds the files whose paths contain all words of the filter and which have one of the wanted kinds.
+    fn apply_filter(&mut self) {
+        self.applied_filter = (self.filter.trim().to_lowercase(), self.kinds.clone());
+        self.closed.clear();
+        let (text, kinds) = &self.applied_filter;
+        let words: Vec<&str> = text.split_whitespace().collect();
+        for node in &mut self.nodes {
+            let is_wanted = node.kind.is_some_and(|kind| kinds.is_empty() || kinds.contains(&kind))
+                && (words.is_empty() || {
+                    let path = node.path.to_lowercase();
+                    words.iter().all(|word| path.contains(word))
+                });
+            node.count = usize::from(is_wanted);
+        }
+        // Children always come after their parents.
+        for index in (1..self.nodes.len()).rev() {
+            let (count, parent) = (self.nodes[index].count, self.nodes[index].parent);
+            self.nodes[parent].count += count;
+        }
+        self.scroll_to_selected = true;
         self.update_rows();
     }
 
     fn update_rows(&mut self) {
-        self.applied_filter = self.filter.trim().to_lowercase();
-        let words: Vec<&str> = self.applied_filter.split_whitespace().collect();
         let mut rows = Vec::new();
-        if words.is_empty() {
-            self.add_rows(ROOT, 0, None, &mut rows);
-        } else {
-            // Shows the files whose paths contain all words, and the folders around them.
-            let mut wanted = vec![false; self.nodes.len()];
-            for index in (1..self.nodes.len()).rev() {
-                let node = &self.nodes[index];
-                if !wanted[index] && node.file.is_some() {
-                    let path = node.path.to_lowercase();
-                    wanted[index] = words.iter().all(|word| path.contains(word));
-                }
-                if wanted[index] {
-                    wanted[node.parent] = true;
-                }
-            }
-            self.add_rows(ROOT, 0, Some(&wanted), &mut rows);
-        }
+        self.add_rows(ROOT, 0, &mut rows);
         self.rows = rows;
     }
 
-    fn add_rows(&self, node: usize, depth: usize, wanted: Option<&[bool]>, rows: &mut Vec<Row>) {
-        for &child in &self.nodes[node].children {
-            if wanted.is_some_and(|w| !w[child]) {
-                continue;
-            }
+    fn add_rows(&self, node: usize, depth: usize, rows: &mut Vec<Row>) {
+        for child in self.shown_children(node) {
             let mut last = child;
             let mut label = self.nodes[child].name.clone();
-            while let [only] = self.nodes[last].children[..]
+            while let [only] = self.shown_children(last)[..]
                 && self.nodes[only].file.is_none()
             {
                 last = only;
@@ -194,15 +217,20 @@ impl Tree {
                 label.push_str(&self.nodes[only].name);
             }
             rows.push(Row { node: last, depth, label });
-            if self.nodes[last].file.is_none() && (wanted.is_some() || self.open.contains(&last)) {
-                self.add_rows(last, depth + 1, wanted, rows);
+            if self.nodes[last].file.is_none() && self.is_open(last) {
+                self.add_rows(last, depth + 1, rows);
             }
         }
     }
 
+    fn is_open(&self, node: usize) -> bool {
+        if self.is_filtered() { !self.closed.contains(&node) } else { self.open.contains(&node) }
+    }
+
     fn toggle(&mut self, node: usize) {
-        if !self.open.remove(&node) {
-            self.open.insert(node);
+        let set = if self.is_filtered() { &mut self.closed } else { &mut self.open };
+        if !set.remove(&node) {
+            set.insert(node);
         }
         self.update_rows();
     }
@@ -227,14 +255,14 @@ impl Tree {
             last
         } else if pressed(Key::ArrowRight) || pressed(Key::Enter) {
             let node = self.rows[current?].node;
-            if self.nodes[node].file.is_none() && !self.open.contains(&node) {
+            if self.nodes[node].file.is_none() && !self.is_open(node) {
                 self.toggle(node);
             }
             return None;
         } else if pressed(Key::ArrowLeft) {
             let current = current?;
             let node = self.rows[current].node;
-            if self.open.contains(&node) {
+            if self.nodes[node].file.is_none() && self.is_open(node) {
                 self.toggle(node);
                 return None;
             }
@@ -247,8 +275,8 @@ impl Tree {
     }
 
     pub fn show(&mut self, ui: &mut Ui, project: &Project, palette: &Palette, texts: &TreeTexts) -> Option<TreeAction> {
-        if self.filter.trim().to_lowercase() != self.applied_filter {
-            self.update_rows();
+        if self.filter.trim().to_lowercase() != self.applied_filter.0 || self.kinds != self.applied_filter.1 {
+            self.apply_filter();
         }
         let mut action = None;
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -322,7 +350,7 @@ impl Tree {
         match node.file {
             Some(file) => icons::file(&painter, icon, project.files[file].kind, palette),
             None => {
-                let is_open = !self.applied_filter.is_empty() || self.open.contains(&row.node);
+                let is_open = self.is_open(row.node);
                 icons::chevron(&painter, pos2(x + 6.0, center), is_open, palette.muted);
                 icons::folder(&painter, icon, is_open, palette);
             }
@@ -369,9 +397,14 @@ mod tests {
         tree.rows.iter().map(|r| format!("{}{}", " ".repeat(r.depth), r.label)).collect()
     }
 
+    fn tree(paths: &[&str]) -> Tree {
+        let kind = |path: &str| if path.ends_with(".png") { FileKind::Texture } else { FileKind::Text };
+        Tree::from_paths(paths.iter().map(|path| (*path, kind(path))))
+    }
+
     #[test]
     fn folders_come_first_and_single_ones_are_joined() {
-        let mut tree = Tree::from_paths(["Assets/b.txt", "Assets/A/B/c.txt", "Assets/A/B/a.txt", "x.txt"].into_iter());
+        let mut tree = tree(&["Assets/b.txt", "Assets/A/B/c.txt", "Assets/A/B/a.txt", "x.txt"]);
         assert_eq!(labels(&tree), ["Assets", " A/B", " b.txt", "x.txt"]);
         let folder = tree.nodes.iter().position(|n| n.path == "Assets/A/B").unwrap();
         tree.reveal(folder);
@@ -382,10 +415,30 @@ mod tests {
 
     #[test]
     fn filters_show_matching_files_in_open_folders() {
-        let mut tree = Tree::from_paths(["Assets/A/red car.png", "Assets/B/blue car.png", "Packages/m.json"].into_iter());
+        let mut tree = tree(&["Assets/A/red car.png", "Assets/B/blue car.png", "Packages/m.json"]);
         tree.filter = "CAR red".to_owned();
-        tree.update_rows();
-        assert_eq!(labels(&tree), ["Assets", " A", "  red car.png"]);
-        assert_eq!(tree.shown_files(), 1);
+        tree.apply_filter();
+        assert_eq!(labels(&tree), ["Assets/A", " red car.png"]);
+        assert_eq!(tree.nodes[ROOT].count, 1);
+    }
+
+    #[test]
+    fn kinds_can_be_filtered_and_folders_closed() {
+        let mut tree = tree(&["Assets/A/a.png", "Assets/A/a.txt", "Assets/B/b.txt", "Assets/c.png"]);
+        tree.kinds = vec![FileKind::Texture];
+        tree.apply_filter();
+        assert_eq!(labels(&tree), ["Assets", " A", "  a.png", " c.png"]);
+        let folder = tree.rows[1].node;
+        assert_eq!((tree.nodes[folder].count, tree.files_below(folder).len()), (1, 2));
+        tree.toggle(folder);
+        assert_eq!(labels(&tree), ["Assets", " A", " c.png"]);
+        tree.filter = "c".to_owned();
+        tree.apply_filter();
+        assert_eq!(labels(&tree), ["Assets", " c.png"]);
+        // The folders are as before without a filter.
+        (tree.filter, tree.kinds) = (String::new(), Vec::new());
+        tree.apply_filter();
+        assert_eq!(labels(&tree), ["Assets", " A", " B", " c.png"]);
+        assert_eq!(tree.kind_counts()[&FileKind::Text], 2);
     }
 }

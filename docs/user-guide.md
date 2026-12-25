@@ -19,6 +19,8 @@ If the scripts of a game cannot be read, for example because its `global-metadat
 
 The left side shows the files of the Unity project that can be made from the game, as a tree. Folders which only contain one folder share a line, as on websites for git. The right side shows the selected file. Its content is only created when it is selected.
 
+To find files, write a part of the path into the field above the tree. The funnel beside it filters by type, for example to see only sounds and textures. Several types can be chosen, also together with the text. While there is a filter, the tree only has the folders with matching files, and the export window selects the same types at first.
+
 | File | What is shown |
 |---|---|
 | Scripts, shaders, texts | Source code with colors and line numbers |
@@ -36,6 +38,8 @@ The left side shows the files of the Unity project that can be made from the gam
 | Ctrl+Shift+O | Open a folder |
 | Ctrl+E | Export the whole project |
 | Ctrl+P | Go to file |
+| Ctrl+, | Settings |
+| Ctrl++, Ctrl+-, Ctrl+0 | Size of the interface |
 | Alt+Left, Alt+Right | Previous and next file, also with the side buttons of the mouse |
 | Arrows, Page Up, Page Down, Home, End, Enter | Move in the tree |
 | Ctrl+F | Find in the file. Enter and Shift+Enter go to the next and the previous place, Esc closes the search. |
@@ -45,7 +49,29 @@ The left side shows the files of the Unity project that can be made from the gam
 **Images:** the wheel changes the size, dragging moves the image, a double click fits it into the window.
 **3D view:** drag to turn, drag with the right button to move, use the wheel to zoom.
 
-The top of the window has the switches for the language (English, Vietnamese) and for light or dark colors. The settings are in `%APPDATA%\RustRipper\settings.json`.
+The top of the window has the switches for the language (English, Vietnamese) and for light or dark colors.
+
+## Settings
+
+The gear at the top right or Ctrl+, opens the settings. Every change is used at once and is remembered.
+
+| Page | Choices |
+|---|---|
+| General | Language, light or dark, size of the interface, opening the last game at the start, number of processor cores, list of recent games |
+| Viewing files | Size of the letters in code, line numbers, playing sounds and videos when they are selected, repeating, volume, grid of 3D models |
+| Opening games | How much of the scripts is created, folders for assets of bundles, Unity version for files which do not contain it |
+| Exporting | Formats of textures and sounds, `.meta` files, additional images of sprites and models of meshes, folder, kinds of files which are selected at first |
+| About | Version, source code, folder with the saved settings |
+
+The choices for **opening games** decide what the project contains, so they are used the next time a game is opened. If a game is open, the page has a button to open it again.
+
+| Scripts | Result |
+|---|---|
+| With code | The code of methods is decompiled |
+| Declarations only | Types and members without the code of methods. Unity can still assign the scripts to objects. |
+| No scripts | Scenes and prefabs keep the references, but the scripts are missing in Unity |
+
+The settings are in `%APPDATA%\RustRipper\settings.json`. The command line does not use them, it has options instead.
 
 ## Export
 
@@ -55,13 +81,15 @@ The folder gets the structure of a Unity project: `Assets`, `Packages` and `Proj
 
 | Asset | Format |
 |---|---|
-| Textures | PNG |
+| Textures | PNG, or TGA, BMP and JPEG if this is chosen in the settings |
 | Sprites | `.asset`, which refers to the texture |
-| Sounds | OGG, WAV or MP3, depending on how the game stores them |
+| Sounds | OGG, WAV or MP3, depending on how the game stores them, or always WAV if this is chosen |
 | Videos, fonts, texts | The original data |
 | Meshes, materials, prefabs, scenes, other assets | The text format of Unity |
 | Scripts | C# with an `.asmdef` file for each assembly |
 | Shaders | A skeleton with the properties, without the programs |
+
+The settings have two choices for other programs than Unity: each sprite as a PNG image, and each mesh as an OBJ model. These files are in the folder `Extra` beside `Assets`, so Unity does not import them.
 
 ### Command line
 
@@ -72,6 +100,17 @@ rustripper-cli export <game>... --output <folder> [--only <text>]
 ```
 
 `--only` writes the files whose paths contain the text. The paths are those which `list` prints.
+
+| Option | Values, the first one is the default |
+|---|---|
+| `--scripts` | `full`, `declarations`, `none` |
+| `--folders` | `original`, `types` |
+| `--unity` | The version for files which do not contain it, such as `2022.3.0f1` |
+| `--images` | `png`, `tga`, `bmp`, `jpg` |
+| `--sounds` | `original`, `wav` |
+| `--meta` | `yes`, `no` |
+| `--sprite-images` | `no`, `yes` |
+| `--mesh-models` | `no`, `yes` |
 
 ## Reading recovered code
 

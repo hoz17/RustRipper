@@ -10,7 +10,9 @@ use ripper_io::{Bytes, Error, Pointer, Result, Value, bail};
 use crate::class;
 use crate::convert::{add_tangent_modes, convert, set};
 use crate::game::{AssetId, Game};
+use crate::mesh::{read_mesh, to_obj};
 use crate::names::{UniqueNames, fix_file_name, fix_path, without_copy_suffix};
+use crate::options::{AudioFormat, ExportOptions, Folders, ImageFormat};
 use crate::progress::Progress;
 use crate::texture::{Image, atlas_entry, combine, read_sprite, read_texture, streamed_data};
 use crate::yaml::{YamlWriter, guid_text};
@@ -95,7 +97,12 @@ pub struct Project {
     scripts: Option<Arc<dyn ScriptSources>>,
     script_files: HashMap<u32, ScriptFile>,
     sprites: OnceLock<HashMap<AssetId, Vec<AssetId>>>,
+    /// How many textures or sounds differ only in the extensions of their paths.
+    similar_paths: OnceLock<HashMap<(FileKind, String), usize>>,
 }
+
+/// The folder for images and models which Unity does not need. It is beside `Assets`, so Unity ignores it.
+pub const EXTRA_FOLDER: &str = "Extra";
 
 /// Remembers images, because many sprites are in the same texture.
 #[derive(Default)]
@@ -117,7 +124,7 @@ struct Summary {
 }
 
 impl Project {
-    pub fn new(game: Arc<Game>, scripts: Option<Arc<dyn ScriptSources>>, progress: &Progress) -> Result<Project> {
+    pub fn new(game: Arc<Game>, scripts: Option<Arc<dyn ScriptSources>>, folders: Folders, progress: &Progress) -> Result<Project> {
         let ids: Vec<AssetId> = game.assets().filter(|&id| !game.file(id).is_engine_file()).collect();
         progress.start("Reading objects", ids.len());
         let summaries: Vec<Summary> = ids
@@ -133,7 +140,7 @@ impl Project {
             game: &game,
             files: Vec::new(),
             names: UniqueNames::default(),
-            paths: find_paths(&game, &summaries),
+            paths: find_paths(&game, &summaries, folders),
             used: HashSet::new(),
         };
         builder.add_scripts(scripts.as_deref(), &summaries);
@@ -165,6 +172,7 @@ impl Project {
             scripts,
             script_files: HashMap::new(),
             sprites: OnceLock::new(),
+            similar_paths: OnceLock::new(),
         };
         project.link_scripts();
         Ok(project)
@@ -433,14 +441,55 @@ impl Project {
     }
 
     /// Creates a file and the file which describes it to Unity.
-    pub fn render(&self, index: usize) -> Result<Vec<Output>> {
+    pub fn render(&self, index: usize, options: &ExportOptions) -> Result<Vec<Output>> {
         let file = &self.files[index];
-        let data = self.content(index)?;
-        let mut result = vec![Output { path: file.path.clone(), data }];
-        if file.path.starts_with("Assets/") {
-            result.push(Output { path: format!("{}.meta", file.path), data: self.meta(index).into() });
+        let (path, data) = match (file.kind, file.main) {
+            (FileKind::Texture, Some(id)) if options.images != ImageFormat::Png => {
+                let (extension, data) = self.texture(id)?.encode(options.images)?;
+                (self.path_with_extension(index, extension), data.into())
+            }
+            (FileKind::Audio, Some(id)) if options.audio == AudioFormat::Wav => {
+                let sound = audio::to_wave(audio::read_audio_clip(&self.game, id)?)?;
+                (self.path_with_extension(index, sound.extension), sound.data)
+            }
+            _ => (file.path.clone(), self.content(index)?),
+        };
+        let mut result = Vec::with_capacity(2);
+        if options.has_meta_files && path.starts_with("Assets/") {
+            result.push(Output { path: format!("{path}.meta"), data: self.meta(index).into() });
         }
+        result.insert(0, Output { path, data });
         Ok(result)
+    }
+
+    /// The path of a file which is written in another format. Two sounds can have the same name if their formats differ, so
+    /// they need the old extension too.
+    fn path_with_extension(&self, index: usize, extension: &str) -> String {
+        let split = |path: &str| path.rsplit_once('.').map_or((path.to_owned(), String::new()), |(s, e)| (s.to_owned(), e.to_owned()));
+        let similar = self.similar_paths.get_or_init(|| {
+            let mut counts = HashMap::new();
+            for file in self.files.iter().filter(|f| matches!(f.kind, FileKind::Texture | FileKind::Audio)) {
+                *counts.entry((file.kind, split(&file.path).0.to_lowercase())).or_default() += 1;
+            }
+            counts
+        });
+        let file = &self.files[index];
+        let (stem, old) = split(&file.path);
+        let is_unique = similar.get(&(file.kind, stem.to_lowercase())).is_none_or(|&count| count < 2);
+        if is_unique || old == extension { format!("{stem}.{extension}") } else { format!("{}.{extension}", file.path) }
+    }
+
+    /// The image of a sprite or the model of a mesh for other programs, if they are wanted.
+    pub fn extra_output(&self, index: usize, options: &ExportOptions) -> Option<Result<Output>> {
+        let file = &self.files[index];
+        let id = file.main?;
+        let (extension, data) = match file.kind {
+            FileKind::Sprite if options.has_sprite_images => ("png", self.sprite(id).and_then(|image| image.to_png())),
+            FileKind::Mesh if options.has_mesh_models => ("obj", read_mesh(&self.game, id).map(|mesh| to_obj(&mesh).into_bytes())),
+            _ => return None,
+        };
+        let stem = file.path.rsplit_once('.').map_or(file.path.as_str(), |(stem, _)| stem);
+        Some(data.map(|data| Output { path: format!("{EXTRA_FOLDER}/{stem}.{extension}"), data: data.into() }))
     }
 
     /// The `.meta` file, which has the GUID and the settings for the import.
@@ -674,7 +723,7 @@ struct OriginalPath {
     bundle: Option<String>,
 }
 
-fn find_paths(game: &Game, summaries: &[Summary]) -> HashMap<AssetId, OriginalPath> {
+fn find_paths(game: &Game, summaries: &[Summary], folders: Folders) -> HashMap<AssetId, OriginalPath> {
     let mut result: HashMap<AssetId, OriginalPath> = HashMap::new();
     let mut add = |id: AssetId, path: String, bundle: Option<String>| {
         // Resources are listed twice if they are in nested folders with the name `Resources`.
@@ -695,7 +744,7 @@ fn find_paths(game: &Game, summaries: &[Summary]) -> HashMap<AssetId, OriginalPa
                     }
                 }
             }
-            class::ASSET_BUNDLE => {
+            class::ASSET_BUNDLE if folders == Folders::Original => {
                 let Ok(value) = game.read(summary.id) else {
                     continue;
                 };

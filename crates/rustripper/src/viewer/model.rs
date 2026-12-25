@@ -11,6 +11,7 @@ use glow::HasContext;
 use ripper_core::model::{Model, ModelImages, SurfaceImage};
 
 use crate::language::{Words, number};
+use crate::preferences::ViewOptions;
 use crate::theme::Palette;
 
 pub struct ModelView {
@@ -95,11 +96,11 @@ impl ModelView {
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui, palette: &Palette, words: Words) {
+    pub fn show(&mut self, ui: &mut Ui, palette: &Palette, words: Words, view_options: &mut ViewOptions) {
         ui.horizontal(|ui| {
             ui.checkbox(&mut self.options.has_textures, words.pick("Textures", "Texture"));
             ui.checkbox(&mut self.options.is_wireframe, words.pick("Wireframe", "Khung dây"));
-            ui.checkbox(&mut self.options.has_grid, words.pick("Grid", "Lưới"));
+            ui.checkbox(&mut view_options.has_grid, words.pick("Grid", "Lưới"));
             if ui.button(words.pick("Reset view", "Đặt lại góc nhìn")).clicked() {
                 let bounds = self.renderer.lock().unwrap().bounds;
                 self.camera = Camera::around(bounds.0, bounds.1);
@@ -112,6 +113,7 @@ impl ModelView {
         self.camera.handle_input(ui, &response);
         ui.painter().rect_filled(rect, 6.0, palette.panel);
         let (view, projection) = (self.camera.view(), self.camera.projection(rect.width() / rect.height().max(1.0)));
+        self.options.has_grid = view_options.has_grid;
         let (renderer, options) = (self.renderer.clone(), self.options);
         let line_color = palette.muted.to_normalized_gamma_f32();
         let callback = egui_glow::CallbackFn::new(move |_, painter| {

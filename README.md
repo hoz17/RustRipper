@@ -9,9 +9,10 @@ RustRipper opens Unity games, shows their files in the app, and exports them to 
 ## What works
 
 - Open a game folder, an APK, or asset bundles.
-- Browse the files in a tree like the one of a git repository.
+- Browse the files in a tree like the one of a git repository, search them and filter them by type.
 - View code, textures and sprites, audio clips, videos, 3D models and prefabs in the app.
-- Export everything, or a selection, to a folder.
+- Export everything, or a selection, to a folder. Textures can be PNG, TGA, BMP or JPEG, sounds WAV or the original format, and sprites and meshes can also be written as PNG and OBJ files.
+- Change the look of the window, how games are opened and what is exported in the settings.
 - Decompile C# scripts:
   - **Mono games:** from the assemblies.
   - **IL2CPP games:** from the ARM64 program. Parts which cannot be read become comments, the rest of the method stays.

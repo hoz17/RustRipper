@@ -5,6 +5,7 @@ use ripper_core::io::Bytes;
 
 use super::audio::Speaker;
 use crate::language::{Words, size};
+use crate::preferences::ViewOptions;
 use crate::theme::Palette;
 
 pub struct VideoView {
@@ -24,12 +25,12 @@ impl VideoView {
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui, palette: &Palette, words: Words, speaker: &mut Speaker) {
+    pub fn show(&mut self, ui: &mut Ui, palette: &Palette, words: Words, options: &mut ViewOptions, speaker: &mut Speaker) {
         #[cfg(windows)]
-        self.player.show(ui, palette, words, speaker);
+        self.player.show(ui, palette, words, options, speaker);
         #[cfg(not(windows))]
         {
-            let _ = (palette, speaker);
+            let _ = (palette, options, speaker);
             ui.label(words.pick(
                 "Videos can only be played on Windows. Export the file to see it.",
                 "Chỉ phát được video trên Windows. Hãy xuất file để xem.",
@@ -55,8 +56,10 @@ mod player {
     use super::Speaker;
     use crate::icons;
     use crate::language::{Words, duration};
+    use crate::preferences::ViewOptions;
     use crate::theme::Palette;
     use crate::video_reader::{self, Frame, VideoReader};
+    use crate::viewer::takes_keys;
 
     enum Message {
         Start { length: Duration, size: [usize; 2] },
@@ -153,7 +156,7 @@ mod player {
             }
         }
 
-        fn receive(&mut self, ui: &Ui, speaker: &mut Speaker) {
+        fn receive(&mut self, ui: &Ui, options: &ViewOptions, speaker: &mut Speaker) {
             while self.waiting.len() < 6
                 && let Some(messages) = &self.messages
             {
@@ -161,7 +164,7 @@ mod player {
                     Ok(Message::Start { length, size }) => (self.length, self.size) = (length, size),
                     Ok(Message::Frame(frame)) => self.waiting.push_back(frame),
                     Ok(Message::Sound(stream)) => {
-                        if let Ok(player) = speaker.player() {
+                        if let Ok(player) = speaker.player(options.volume) {
                             if self.started.is_none() {
                                 player.pause();
                             }
@@ -192,6 +195,9 @@ mod player {
             }
             if self.is_finished && self.waiting.is_empty() && self.started.is_some() && time >= self.length {
                 self.pause();
+                if options.repeats {
+                    self.toggle(ui.ctx());
+                }
             }
         }
 
@@ -206,12 +212,18 @@ mod player {
             }
         }
 
-        pub fn show(&mut self, ui: &mut Ui, palette: &Palette, words: Words, speaker: &mut Speaker) {
+        pub fn show(&mut self, ui: &mut Ui, palette: &Palette, words: Words, options: &mut ViewOptions, speaker: &mut Speaker) {
             if self.texture.is_none() && self.messages.is_none() && self.error.is_none() && !self.is_finished {
                 self.load(ui.ctx(), Duration::ZERO);
+                if options.starts_playing {
+                    self.play();
+                }
             }
-            self.receive(ui, speaker);
-            if !ui.ctx().text_edit_focused() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Space)) {
+            if let Some(player) = &self.player {
+                player.set_volume(options.volume);
+            }
+            self.receive(ui, options, speaker);
+            if takes_keys(ui) && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Space)) {
                 self.toggle(ui.ctx());
             }
             let (rect, response) = ui.allocate_exact_size(ui.available_size() - vec2(0.0, 84.0), Sense::click());
@@ -231,13 +243,13 @@ mod player {
                     Color32::WHITE,
                 );
             }
-            self.show_controls(ui, palette, words, speaker);
+            self.show_controls(ui, palette, words, options);
             if self.started.is_some() || self.needs_picture && self.error.is_none() {
                 ui.ctx().request_repaint_after_secs(1.0 / 60.0);
             }
         }
 
-        fn show_controls(&mut self, ui: &mut Ui, palette: &Palette, words: Words, speaker: &mut Speaker) {
+        fn show_controls(&mut self, ui: &mut Ui, palette: &Palette, words: Words, options: &mut ViewOptions) {
             ui.horizontal(|ui| {
                 let (rect, response) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::click());
                 ui.painter().circle_filled(rect.center(), 18.0, palette.accent);
@@ -247,7 +259,7 @@ mod player {
                 }
                 let mut time = self.time().as_secs_f32();
                 ui.label(format!("{} / {}", duration(time), duration(self.length.as_secs_f32())));
-                ui.spacing_mut().slider_width = (ui.available_width() - 210.0).max(80.0);
+                ui.spacing_mut().slider_width = (ui.available_width() - 310.0).max(80.0);
                 let slider = ui.add(Slider::new(&mut time, 0.0..=self.length.as_secs_f32().max(0.01)).show_value(false));
                 if slider.drag_stopped() || slider.clicked() {
                     self.load(ui.ctx(), Duration::from_secs_f32(time));
@@ -255,15 +267,10 @@ mod player {
                         self.play();
                     }
                 }
+                ui.checkbox(&mut options.repeats, words.pick("Repeat", "Lặp lại"));
                 ui.label(words.pick("Volume", "Âm lượng"));
                 ui.spacing_mut().slider_width = 90.0;
-                let mut volume = speaker.volume.unwrap_or(0.8);
-                if ui.add(Slider::new(&mut volume, 0.0..=1.0).show_value(false)).changed() {
-                    speaker.volume = Some(volume);
-                    if let Some(player) = &self.player {
-                        player.set_volume(volume);
-                    }
-                }
+                ui.add(Slider::new(&mut options.volume, 0.0..=1.0).show_value(false));
             });
             ui.weak(format!("{} × {}", self.size[0], self.size[1]));
         }

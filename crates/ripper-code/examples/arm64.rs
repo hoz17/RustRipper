@@ -8,7 +8,7 @@ use ripper_core::{Game, Progress};
 fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let progress = Progress::default();
-    let game = Game::open(&[&arguments[0]], &progress).expect("game");
+    let game = Game::open(&[&arguments[0]], None, &progress).expect("game");
     let source = GameSource::read(&game, &progress).expect("code");
     let Origin::Il2Cpp(il2cpp) = source.origin else { panic!("only IL2CPP code") };
     let start = std::time::Instant::now();

@@ -1,5 +1,7 @@
 //! Reads the vertices and triangles of meshes.
 
+use std::fmt::Write;
+
 use glam::{Vec2, Vec3, Vec4};
 use half::f16;
 use ripper_io::{Bytes, Result, UnityVersion, Value, bail};
@@ -62,6 +64,45 @@ impl Mesh {
         }
         normals.into_iter().map(|n| n.normalize_or(Vec3::Y)).collect()
     }
+}
+
+/// The mesh as an OBJ file. Its axis to the right has the other direction, so the triangles are turned around too.
+pub fn to_obj(mesh: &Mesh) -> String {
+    let mut text = format!("o {}\n", mesh.name.replace(char::is_whitespace, "_"));
+    let count = mesh.positions.len();
+    let (has_uvs, has_normals) = (mesh.uvs[0].len() == count, mesh.normals.len() == count);
+    for p in &mesh.positions {
+        let _ = writeln!(text, "v {} {} {}", -p.x, p.y, p.z);
+    }
+    for uv in mesh.uvs[0].iter().filter(|_| has_uvs) {
+        let _ = writeln!(text, "vt {} {}", uv.x, uv.y);
+    }
+    for n in mesh.normals.iter().filter(|_| has_normals) {
+        let _ = writeln!(text, "vn {} {} {}", -n.x, n.y, n.z);
+    }
+    let corner = |index: u32| {
+        let i = index + 1;
+        match (has_uvs, has_normals) {
+            (true, true) => format!("{i}/{i}/{i}"),
+            (true, false) => format!("{i}/{i}"),
+            (false, true) => format!("{i}//{i}"),
+            (false, false) => i.to_string(),
+        }
+    };
+    for (number, part) in mesh.parts.iter().enumerate() {
+        let (size, keyword) = match part.topology {
+            Topology::Triangles => (3, "f"),
+            Topology::Lines => (2, "l"),
+            Topology::Points => (1, "p"),
+        };
+        let _ = writeln!(text, "g part_{number}");
+        for face in part.indices.chunks_exact(size).filter(|face| face.iter().all(|&i| (i as usize) < count)) {
+            let corners: Vec<String> =
+                face.iter().rev().map(|&index| if size == 3 { corner(index) } else { (index + 1).to_string() }).collect();
+            let _ = writeln!(text, "{keyword} {}", corners.join(" "));
+        }
+    }
+    text
 }
 
 /// Reads a mesh. Its data can be in the asset, compressed, or in a separate resource file.
@@ -456,5 +497,20 @@ mod tests {
         };
         assert_eq!(mesh.computed_normals(), [Vec3::NEG_Z; 3]);
         assert_eq!(mesh.bounds(), (Vec3::ZERO, Vec3::new(1.0, 1.0, 0.0)));
+    }
+
+    #[test]
+    fn models_have_the_other_direction_to_the_right() {
+        let mesh = Mesh {
+            name: "a b".to_owned(),
+            positions: vec![Vec3::ZERO, Vec3::X, Vec3::Y],
+            uvs: [vec![Vec2::ZERO, Vec2::X, Vec2::Y], Vec::new()],
+            parts: vec![MeshPart { topology: Topology::Triangles, indices: vec![0, 1, 2, 0, 1, 9] }],
+            ..Default::default()
+        };
+        let text = to_obj(&mesh);
+        assert!(text.starts_with("o a_b\nv -0 0 0\nv -1 0 0\n") || text.starts_with("o a_b\nv 0 0 0\nv -1 0 0\n"), "{text}");
+        // The second triangle has a point which does not exist.
+        assert!(text.ends_with("g part_0\nf 3/3 2/2 1/1\n"), "{text}");
     }
 }

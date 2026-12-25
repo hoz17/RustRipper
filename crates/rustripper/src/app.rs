@@ -6,12 +6,14 @@ use std::sync::mpsc::{Receiver, channel};
 
 use eframe::egui::{self, Align, Align2, Color32, FontId, Id, Layout, RichText, Sense, Stroke, Ui, vec2};
 use ripper_core::Progress;
+use ripper_core::options::OpenOptions;
 use ripper_core::project::Project;
 
 use crate::export_window::{ExportWindow, kind_name};
 use crate::icons::{self, Symbol};
 use crate::language::{Words, number};
-use crate::preferences::Preferences;
+use crate::preferences::{KINDS, Preferences, ViewOptions};
+use crate::settings_window::{Outcome, Page, SettingsWindow};
 use crate::theme::{self, Palette};
 use crate::tree::{ROOT, Tree, TreeAction, TreeTexts, kind_counts};
 use crate::viewer::FileView;
@@ -19,16 +21,21 @@ use crate::viewer::audio::Speaker;
 
 pub struct App {
     preferences: Preferences,
+    /// The preferences in the file, which is written when they have changed
+    saved: Preferences,
     opened: Option<Opened>,
     loading: Option<Loading>,
     error: Option<String>,
     export: Option<ExportWindow>,
+    settings: Option<SettingsWindow>,
     speaker: Speaker,
 }
 
 /// A game which is shown.
 struct Opened {
     name: String,
+    paths: Vec<PathBuf>,
+    options: OpenOptions,
     project: Arc<Project>,
     /// Why there are no scripts
     code_error: Option<String>,
@@ -41,6 +48,7 @@ struct Opened {
 
 struct Loading {
     paths: Vec<PathBuf>,
+    options: OpenOptions,
     progress: Progress,
     receiver: Receiver<Result<(ripper_code::Opened, Tree), String>>,
 }
@@ -51,7 +59,19 @@ impl App {
         theme::set_fonts(ctx);
         theme::set_styles(ctx);
         set_theme(ctx, preferences.is_dark);
-        let mut app = Self { preferences, opened: None, loading: None, error: None, export: None, speaker: Speaker::default() };
+        ctx.set_zoom_factor(preferences.zoom);
+        let last = preferences.recent.first().filter(|paths| preferences.reopens_last && paths.iter().all(|p| p.exists())).cloned();
+        let paths = if paths.is_empty() { last.unwrap_or_default() } else { paths };
+        let mut app = Self {
+            saved: preferences.clone(),
+            preferences,
+            opened: None,
+            loading: None,
+            error: None,
+            export: None,
+            settings: None,
+            speaker: Speaker::default(),
+        };
         if !paths.is_empty() {
             app.open(ctx, paths);
         }
@@ -64,20 +84,30 @@ impl App {
         }
         let (sender, receiver) = channel();
         let progress = Progress::default();
-        let (thread_paths, thread_progress, ctx) = (paths.clone(), progress.clone(), ctx.clone());
+        let (options, threads) = (self.preferences.open.clone(), self.preferences.threads);
+        let (thread_paths, thread_options, thread_progress, ctx) = (paths.clone(), options.clone(), progress.clone(), ctx.clone());
         std::thread::spawn(move || {
-            let result = load(&thread_paths, &thread_progress).map_err(|e| e.to_string());
-            let _ = sender.send(result);
+            let result = Preferences::with_threads(threads, || load(&thread_paths, &thread_options, &thread_progress));
+            let _ = sender.send(result.map_err(|e| e.to_string()));
             ctx.request_repaint();
         });
         self.error = None;
-        self.loading = Some(Loading { paths, progress, receiver });
+        self.loading = Some(Loading { paths, options, progress, receiver });
     }
 
-    /// Selects a file or folder. An empty path means the whole project, and `export` opens the window for exporting.
+    /// Selects a file or folder. An empty path means the whole project. `export` and `settings` open those windows, and
+    /// `filter` shows only one kind of files.
     #[cfg(feature = "screenshots")]
     pub fn go_to(&mut self, path: &str, tab: usize) -> bool {
+        if path == "settings" {
+            self.settings = Some(SettingsWindow::new(Page::ALL[tab.min(Page::ALL.len() - 1)], &self.preferences));
+            return true;
+        }
         let Some(opened) = &mut self.opened else { return false };
+        if path == "filter" {
+            opened.tree.kinds = vec![KINDS[tab.min(KINDS.len() - 1)].0];
+            return true;
+        }
         if path == "export" {
             self.start_export(ROOT);
             return true;
@@ -102,10 +132,20 @@ impl App {
         match result {
             Ok((ripper_code::Opened { project, code_error }, tree)) => {
                 let name = loading.paths.first().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                self.preferences.add_recent(loading.paths);
+                self.preferences.add_recent(loading.paths.clone());
                 let code_error = code_error.map(|e| e.to_string());
-                self.opened =
-                    Some(Opened { name, project: Arc::new(project), code_error, tree, view: None, history: vec![ROOT], place: 0 });
+                self.export = None;
+                self.opened = Some(Opened {
+                    name,
+                    paths: loading.paths,
+                    options: loading.options,
+                    project: Arc::new(project),
+                    code_error,
+                    tree,
+                    view: None,
+                    history: vec![ROOT],
+                    place: 0,
+                });
             }
             Err(_) if loading.progress.is_cancelled() => {}
             Err(error) => self.error = Some(error),
@@ -127,8 +167,57 @@ impl App {
     fn start_export(&mut self, node: usize) {
         if let Some(opened) = &self.opened {
             let files = opened.tree.files_below(node);
-            self.export = Some(ExportWindow::new(&opened.project, opened.tree.nodes[node].path.clone(), files, &self.preferences));
+            self.export = Some(ExportWindow::new(
+                &opened.project,
+                opened.tree.nodes[node].path.clone(),
+                files,
+                &opened.tree.kinds,
+                &self.preferences,
+            ));
         }
+    }
+
+    fn show_settings(&mut self, page: Page) {
+        self.settings = Some(SettingsWindow::new(page, &self.preferences));
+    }
+
+    /// Shows the windows over the content.
+    fn show_windows(&mut self, ctx: &egui::Context, palette: &Palette) {
+        if let (Some(window), Some(opened)) = (&mut self.export, &self.opened) {
+            let is_open = window.show(ctx, &opened.project, &mut self.preferences, palette);
+            let wants_settings = std::mem::take(&mut window.wants_settings);
+            if !is_open {
+                self.export = None;
+            }
+            if wants_settings {
+                self.show_settings(Page::Exporting);
+            }
+        }
+        if let Some(window) = &mut self.settings {
+            let used = self.opened.as_ref().map(|opened| &opened.options);
+            let outcome = window.show(ctx, &mut self.preferences, used, palette);
+            if outcome != Outcome::Stay {
+                self.settings = None;
+            }
+            if let (Outcome::OpenAgain, Some(opened)) = (outcome, &self.opened) {
+                self.open(ctx, opened.paths.clone());
+            }
+        }
+    }
+
+    /// Uses the preferences which have changed, and saves them when the mouse button is released.
+    fn apply_preferences(&mut self, ctx: &egui::Context) {
+        if self.preferences == self.saved {
+            // The size can also be changed with keys.
+            self.preferences.zoom = ctx.zoom_factor();
+        }
+        if self.preferences == self.saved || ctx.input(|i| i.pointer.any_down()) {
+            return;
+        }
+        set_theme(ctx, self.preferences.is_dark);
+        ctx.set_zoom_factor(self.preferences.zoom);
+        self.preferences.save();
+        self.saved = self.preferences.clone();
     }
 
     fn show_top(&mut self, ui: &mut Ui, palette: &Palette) {
@@ -159,18 +248,18 @@ impl App {
                 }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if icons::button(ui, Symbol::Gear, words.pick("Settings (Ctrl+,)", "Cài đặt (Ctrl+,)")).clicked() {
+                    self.show_settings(Page::General);
+                }
                 let is_dark = ui.visuals().dark_mode;
                 if icons::button(ui, if is_dark { Symbol::Sun } else { Symbol::Moon }, words.pick("Light or dark", "Sáng hoặc tối"))
                     .clicked()
                 {
                     self.preferences.is_dark = Some(!is_dark);
-                    set_theme(&ctx, self.preferences.is_dark);
-                    self.preferences.save();
                 }
                 let other = words.pick(Words::Vietnamese, Words::English);
                 if ui.button(words.pick("Tiếng Việt", "English")).clicked() {
                     self.preferences.words = other;
-                    self.preferences.save();
                 }
             });
         });
@@ -251,6 +340,9 @@ impl App {
         if pressed(Modifiers::COMMAND, Key::E) && self.export.is_none() {
             self.start_export(ROOT);
         }
+        if pressed(Modifiers::COMMAND, Key::Comma) {
+            self.show_settings(Page::General);
+        }
         if let Some(opened) = &mut self.opened {
             if pressed(Modifiers::ALT, Key::ArrowLeft) || ctx.input(|i| i.pointer.button_clicked(egui::PointerButton::Extra1)) {
                 opened.go(-1);
@@ -270,8 +362,8 @@ fn set_theme(ctx: &egui::Context, is_dark: Option<bool>) {
     });
 }
 
-fn load(paths: &[PathBuf], progress: &Progress) -> ripper_core::io::Result<(ripper_code::Opened, Tree)> {
-    let opened = ripper_code::open(paths, progress)?;
+fn load(paths: &[PathBuf], options: &OpenOptions, progress: &Progress) -> ripper_core::io::Result<(ripper_code::Opened, Tree)> {
+    let opened = ripper_code::open(paths, options, progress)?;
     let tree = Tree::new(&opened.project);
     Ok((opened, tree))
 }
@@ -293,7 +385,10 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         let palette = theme::palette(&ctx);
         self.receive();
-        self.handle_shortcuts(&ctx);
+        self.apply_preferences(&ctx);
+        if self.settings.is_none() {
+            self.handle_shortcuts(&ctx);
+        }
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
         if !dropped.is_empty() {
             self.open(&ctx, dropped);
@@ -303,6 +398,7 @@ impl eframe::App for App {
         if self.loading.is_some() || self.opened.is_none() {
             egui::CentralPanel::default()
                 .show(ui, |ui| if self.loading.is_some() { self.show_loading(ui) } else { self.show_welcome(ui, palette) });
+            self.show_windows(&ctx, palette);
             return;
         }
         let words = self.preferences.words;
@@ -316,15 +412,11 @@ impl eframe::App for App {
         let center = egui::Frame::NONE.fill(palette.background).inner_margin(egui::Margin { left: 14, right: 12, top: 8, bottom: 8 });
         egui::CentralPanel::default()
             .frame(center)
-            .show(ui, |ui| exported = opened.show_content(ui, palette, words, &mut self.speaker).or(exported));
+            .show(ui, |ui| exported = opened.show_content(ui, palette, words, &mut self.preferences.view, &mut self.speaker).or(exported));
         if let Some(node) = exported {
             self.start_export(node);
         }
-        if let (Some(window), Some(opened)) = (&mut self.export, &self.opened)
-            && !window.show(&ctx, &opened.project, &mut self.preferences, palette)
-        {
-            self.export = None;
-        }
+        self.show_windows(&ctx, palette);
     }
 }
 
@@ -359,11 +451,12 @@ impl Opened {
         ui.horizontal(|ui| {
             ui.add_space(8.0);
             let hint = words.pick("Go to file", "Tìm file");
-            let width = ui.available_width() - 48.0;
+            let width = ui.available_width() - 82.0;
             let field = ui.add(egui::TextEdit::singleline(&mut self.tree.filter).hint_text(hint).desired_width(width));
             if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::P)) {
                 field.request_focus();
             }
+            self.show_kind_filter(ui, palette, words);
             if self.tree.filter.is_empty() {
                 if icons::button(ui, Symbol::CloseFolders, words.pick("Close all folders", "Đóng mọi thư mục")).clicked() {
                     self.tree.close_all();
@@ -374,10 +467,20 @@ impl Opened {
                 self.tree.reveal(selected);
             }
         });
-        if !self.tree.filter.trim().is_empty() {
-            ui.horizontal(|ui| {
+        if self.tree.is_filtered() {
+            ui.horizontal_wrapped(|ui| {
                 ui.add_space(8.0);
-                ui.weak(format!("{} {}", number(self.tree.shown_files()), words.pick("files", "file")));
+                ui.spacing_mut().button_padding = vec2(7.0, 2.0);
+                ui.spacing_mut().interact_size.y = 20.0;
+                ui.weak(format!("{} {}", number(self.tree.nodes[ROOT].count), words.pick("files", "file")));
+                let mut removed = None;
+                for &kind in &self.tree.kinds {
+                    let text = RichText::new(format!("{} ×", kind_name(kind, words))).size(12.0);
+                    if ui.button(text).on_hover_text(words.pick("Remove from the filter", "Bỏ khỏi bộ lọc")).clicked() {
+                        removed = Some(kind);
+                    }
+                }
+                self.tree.kinds.retain(|kind| Some(*kind) != removed);
             });
         }
         ui.add_space(4.0);
@@ -393,6 +496,37 @@ impl Opened {
             }
             TreeAction::Export(node) => Some(node),
         }
+    }
+
+    /// The button for choosing the kinds of files in the tree
+    fn show_kind_filter(&mut self, ui: &mut Ui, palette: &Palette, words: Words) {
+        let active = (!self.tree.kinds.is_empty()).then_some(palette.accent);
+        let hint = words.pick("Filter by type of file", "Lọc theo loại file");
+        let button = icons::toggle_button(ui, Symbol::Filter, hint, active);
+        egui::Popup::menu(&button).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+            ui.set_width(230.0);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let counts = self.tree.kind_counts();
+            if ui.selectable_label(self.tree.kinds.is_empty(), words.pick("All types", "Mọi loại")).clicked() {
+                self.tree.kinds.clear();
+            }
+            ui.add_space(4.0);
+            for (kind, _) in KINDS {
+                let Some(&count) = counts.get(&kind) else { continue };
+                ui.horizontal(|ui| {
+                    let mut is_wanted = self.tree.kinds.contains(&kind);
+                    let (rect, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
+                    icons::file(ui.painter(), rect, kind, palette);
+                    if ui.checkbox(&mut is_wanted, kind_name(kind, words)).changed() {
+                        self.tree.kinds.retain(|k| *k != kind);
+                        if is_wanted {
+                            self.tree.kinds.push(kind);
+                        }
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.weak(number(count)));
+                });
+            }
+        });
     }
 
     /// The path of the selected file. Each folder in it can be opened.
@@ -424,7 +558,14 @@ impl Opened {
         }
     }
 
-    fn show_content(&mut self, ui: &mut Ui, palette: &Palette, words: Words, speaker: &mut Speaker) -> Option<usize> {
+    fn show_content(
+        &mut self,
+        ui: &mut Ui,
+        palette: &Palette,
+        words: Words,
+        options: &mut ViewOptions,
+        speaker: &mut Speaker,
+    ) -> Option<usize> {
         self.show_path(ui, palette);
         ui.add_space(4.0);
         let Some(view) = &mut self.view else { return self.show_folder(ui, palette, words) };
@@ -452,7 +593,7 @@ impl Opened {
             });
         });
         ui.separator();
-        ui.push_id(view.file, |ui| view.show(ui, &self.project, palette, words, speaker));
+        ui.push_id(view.file, |ui| view.show(ui, &self.project, palette, words, options, speaker));
         exported
     }
 
@@ -474,7 +615,8 @@ impl Opened {
         const HEIGHT: f32 = 34.0;
         ui.spacing_mut().item_spacing.y = 0.0;
         let has_parent = folder != ROOT;
-        let count = node.children.len() + usize::from(has_parent);
+        let children = self.tree.shown_children(folder);
+        let count = children.len() + usize::from(has_parent);
         egui::ScrollArea::vertical().auto_shrink(false).id_salt(("folder", folder)).show_rows(ui, HEIGHT, count, |ui, range| {
             for index in range {
                 let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), HEIGHT), Sense::click());
@@ -484,7 +626,7 @@ impl Opened {
                 }
                 painter.hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, palette.border));
                 let icon = egui::Rect::from_center_size(rect.left_center() + vec2(18.0, 0.0), vec2(17.0, 17.0));
-                let child = if has_parent && index == 0 { node.parent } else { node.children[index - usize::from(has_parent)] };
+                let child = if has_parent && index == 0 { node.parent } else { children[index - usize::from(has_parent)] };
                 let (name, detail) = if has_parent && index == 0 {
                     icons::folder(&painter, icon, false, palette);
                     ("..", String::new())
@@ -543,14 +685,14 @@ impl Opened {
                 *error = None;
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let id = Id::unique("kinds").with(self.project.files.len());
+                let id = Id::unique("kinds").with((self.project.files.len(), words.code()));
                 let text = ui.data_mut(|d| d.get_temp::<String>(id)).unwrap_or_else(|| {
                     let files: Vec<usize> = (0..self.project.files.len()).collect();
                     let counts = kind_counts(&self.project, &files);
                     let text: Vec<String> = counts
                         .iter()
                         .take(5)
-                        .map(|(kind, count)| format!("{} {}", number(*count), kind_name(*kind, Words::English).to_lowercase()))
+                        .map(|(kind, count)| format!("{} {}", number(*count), kind_name(*kind, words).to_lowercase()))
                         .collect();
                     let text = text.join(" · ");
                     ui.data_mut(|d| d.insert_temp(id, text.clone()));

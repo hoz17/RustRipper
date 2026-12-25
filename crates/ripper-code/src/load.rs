@@ -3,6 +3,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use ripper_core::options::{OpenOptions, ScriptDetail};
 use ripper_core::project::{Project, ScriptSources};
 use ripper_core::{Game, Progress};
 use ripper_io::{Error, Result, bail};
@@ -38,8 +39,8 @@ pub struct Opened {
 }
 
 /// Opens a game together with its code.
-pub fn open<P: AsRef<Path>>(paths: &[P], progress: &Progress) -> Result<Opened> {
-    let mut game = Game::open(paths, progress)?;
+pub fn open<P: AsRef<Path>>(paths: &[P], options: &OpenOptions, progress: &Progress) -> Result<Opened> {
+    let mut game = Game::open(paths, options.version, progress)?;
     if game.assets().next().is_none() {
         bail!("no assets of a Unity game were found");
     }
@@ -49,13 +50,16 @@ pub fn open<P: AsRef<Path>>(paths: &[P], progress: &Progress) -> Result<Opened> 
     let code_error = match source {
         Ok(source) => {
             source.connect(&mut game);
-            let code = source.code.clone();
-            scripts = Some(Arc::new(Sources::new(code, source.into_bodies(), game.version)));
+            if options.scripts != ScriptDetail::None {
+                let code = source.code.clone();
+                let bodies = if options.scripts == ScriptDetail::Full { source.into_bodies() } else { None };
+                scripts = Some(Arc::new(Sources::new(code, bodies, game.version)));
+            }
             None
         }
         Err(error) => Some(error),
     };
-    Ok(Opened { project: Project::new(Arc::new(game), scripts, progress)?, code_error })
+    Ok(Opened { project: Project::new(Arc::new(game), scripts, options.folders, progress)?, code_error })
 }
 
 impl GameSource {

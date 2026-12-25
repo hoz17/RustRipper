@@ -21,6 +21,7 @@ use ripper_core::yaml::guid_text;
 
 use crate::highlight::Language;
 use crate::language::{Words, number, size};
+use crate::preferences::ViewOptions;
 use crate::theme::Palette;
 use audio::{AudioView, SoundInfo, Speaker};
 use image::ImageView;
@@ -107,7 +108,15 @@ impl FileView {
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui, project: &Arc<Project>, palette: &Palette, words: Words, speaker: &mut Speaker) {
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        project: &Arc<Project>,
+        palette: &Palette,
+        words: Words,
+        options: &mut ViewOptions,
+        speaker: &mut Speaker,
+    ) {
         let (file, tab) = (self.file, self.tab);
         let state = self.states.entry(tab).or_insert_with(|| {
             let (sender, receiver) = channel();
@@ -143,12 +152,12 @@ impl FileView {
                 }
             }
             State::Ready(view) => match view {
-                View::Text(view) => view.show(ui, palette, words),
+                View::Text(view) => view.show(ui, palette, words, options),
                 View::Image(view) => view.show(ui, palette, words),
-                View::Audio(view) => view.show(ui, palette, words, speaker),
-                View::Model(view) => view.show(ui, palette, words),
-                View::Video(view) => view.show(ui, palette, words, speaker),
-                View::Bytes(view) => view.show(ui, palette),
+                View::Audio(view) => view.show(ui, palette, words, options, speaker),
+                View::Model(view) => view.show(ui, palette, words, options),
+                View::Video(view) => view.show(ui, palette, words, options, speaker),
+                View::Bytes(view) => view.show(ui, palette, options.code_size),
                 View::Font(family, is_ready) => {
                     // New fonts can be used from the next frame on.
                     if std::mem::replace(is_ready, true) {
@@ -166,6 +175,11 @@ impl FileView {
             view.start_search();
         }
     }
+}
+
+/// Whether keys are meant for the content and not for a text field or a window over it.
+pub fn takes_keys(ui: &Ui) -> bool {
+    !ui.ctx().text_edit_focused() && ui.ctx().memory(|m| m.top_modal_layer().is_none())
 }
 
 fn create_view(ui: &Ui, file: usize, data: Data) -> View {

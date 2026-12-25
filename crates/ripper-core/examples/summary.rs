@@ -8,7 +8,7 @@ use ripper_core::{Game, Progress};
 fn main() -> ripper_io::Result<()> {
     let paths: Vec<_> = std::env::args().skip(1).collect();
     let start = std::time::Instant::now();
-    let game = Game::open(&paths, &Progress::default())?;
+    let game = Game::open(&paths, None, &Progress::default())?;
     println!("{} {}: {} files in {:?}", game.name, game.version, game.files.len(), start.elapsed());
     println!(
         "{} assemblies, metadata: {}, binary: {:?}",

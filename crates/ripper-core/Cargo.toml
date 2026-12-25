@@ -13,4 +13,5 @@ image = { version = "0.25.10", default-features = false, features = ["png", "jpe
 rayon.workspace = true
 ripper-io.workspace = true
 serde_json.workspace = true
+symphonia = { version = "0.5.5", default-features = false, features = ["aac", "isomp4", "mp3", "ogg", "vorbis"] }
 texture2ddecoder = "0.1.2"

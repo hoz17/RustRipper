@@ -59,6 +59,9 @@ The window uses [egui](https://github.com/emilk/egui), which draws everything ag
 - `app.rs` opens games in another thread and shows `Progress`.
 - `viewer/mod.rs` loads the content of a file in another thread. The viewers in `viewer/` only draw it.
 - `export_window.rs` writes in another thread, which can be cancelled.
+- `settings_window.rs` changes the `Preferences`. `App::apply_preferences` notices changes, uses them and saves the file, so nothing else has to.
+
+The choices about opening and exporting are in `ripper_core::options`, because the command line has them too. A new choice needs an entry there, a line in `settings_window.rs`, a name in `preferences.rs` and an option in `cli.rs`.
 
 Texts for the user are written in both languages where they are used: `words.pick("Open folder…", "Mở thư mục…")`.
 

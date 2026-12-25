@@ -120,6 +120,7 @@ pub fn set_styles(ctx: &egui::Context) {
             visuals.hyperlink_color = palette.accent;
             visuals.selection.bg_fill = palette.accent.gamma_multiply(0.4);
             visuals.selection.stroke = Stroke::new(1.0, palette.accent);
+            visuals.slider_trailing_fill = true;
             let widgets = &mut visuals.widgets;
             widgets.noninteractive.bg_stroke = Stroke::new(1.0, palette.border);
             widgets.noninteractive.fg_stroke = Stroke::new(1.0, palette.text);
@@ -136,6 +137,8 @@ pub fn set_styles(ctx: &egui::Context) {
                 widget.corner_radius = CornerRadius::same(6);
                 widget.expansion = 0.0;
             }
+            // This is the line of sliders, which would have the color of the windows otherwise.
+            widgets.inactive.bg_fill = palette.border;
         });
     }
 }

@@ -27,6 +27,8 @@ Nếu không đọc được script, ví dụ vì `global-metadata.dat` bị mã
 
 Bên trái là cây thư mục của project Unity, giống trang duyệt file của git. Bên phải là nội dung file đang chọn.
 
+Để tìm file, gõ một phần đường dẫn vào ô phía trên cây. Nút hình phễu cạnh ô này lọc theo loại file, ví dụ chỉ hiện âm thanh và texture. Có thể chọn nhiều loại và dùng cùng lúc với ô tìm. Khi đang lọc, cây chỉ hiện các thư mục có file phù hợp, và cửa sổ xuất chọn sẵn đúng các loại đó.
+
 | File | Hiển thị |
 |---|---|
 | Script, shader, văn bản | Code có tô màu và số dòng |
@@ -44,6 +46,8 @@ Bên trái là cây thư mục của project Unity, giống trang duyệt file c
 | Ctrl+Shift+O | Mở thư mục |
 | Ctrl+E | Xuất toàn bộ project |
 | Ctrl+P | Tìm file |
+| Ctrl+, | Mở cài đặt |
+| Ctrl++, Ctrl+-, Ctrl+0 | Đổi cỡ giao diện |
 | Alt+Trái, Alt+Phải | File trước, file sau (dùng được cả nút bên của chuột) |
 | Mũi tên, Page Up, Page Down, Home, End, Enter | Di chuyển trong cây thư mục |
 | Ctrl+F | Tìm trong file. Enter và Shift+Enter để đến kết quả sau và trước, Esc để đóng. |
@@ -55,6 +59,28 @@ Bên trái là cây thư mục của project Unity, giống trang duyệt file c
 
 Phía trên cửa sổ có nút đổi ngôn ngữ (Anh, Việt) và đổi giao diện sáng hoặc tối.
 
+## Cửa sổ cài đặt
+
+Bấm nút bánh răng ở góc trên bên phải, hoặc Ctrl+,. Mọi thay đổi có hiệu lực ngay và được lưu lại.
+
+| Trang | Có thể chỉnh |
+|---|---|
+| Chung | Ngôn ngữ, sáng hoặc tối, cỡ giao diện, mở lại game gần nhất khi khởi động, số nhân CPU, danh sách game gần đây |
+| Xem file | Cỡ chữ của code, số dòng, tự phát âm thanh và video khi chọn, lặp lại, âm lượng, lưới của model 3D |
+| Mở game | Mức độ tạo script, thư mục cho asset của bundle, phiên bản Unity cho file không ghi phiên bản |
+| Xuất file | Định dạng texture và âm thanh, file `.meta`, xuất thêm sprite dạng PNG và mesh dạng OBJ, thư mục, các loại file được chọn sẵn |
+| Giới thiệu | Phiên bản, mã nguồn, thư mục chứa file cài đặt |
+
+Trang **Mở game** quyết định project gồm những gì, nên chỉ áp dụng cho lần mở game tiếp theo. Nếu đang mở game, trang này có nút **Mở lại game**.
+
+| Script | Kết quả |
+|---|---|
+| Có code | Decompile code của method |
+| Chỉ khai báo | Có class và thành viên, không có code. Unity vẫn gắn được script vào object. |
+| Không có script | Scene và prefab giữ nguyên tham chiếu, nhưng script sẽ bị báo thiếu trong Unity |
+
+File cài đặt là `%APPDATA%\RustRipper\settings.json`. Dòng lệnh không dùng file này mà có các tùy chọn riêng.
+
 ## Xuất ra thư mục
 
 Nút **Xuất…** ghi toàn bộ project. Muốn xuất một phần, bấm chuột phải vào file hoặc thư mục trong cây. Trong cửa sổ xuất bạn cũng bỏ chọn được từng loại file.
@@ -63,13 +89,15 @@ Thư mục xuất ra có cấu trúc của project Unity: `Assets`, `Packages`, 
 
 | Asset | Định dạng |
 |---|---|
-| Texture | PNG |
+| Texture | PNG, hoặc TGA, BMP, JPEG nếu chọn trong cài đặt |
 | Sprite | `.asset`, trỏ tới texture |
-| Âm thanh | OGG, WAV hoặc MP3, tùy cách game lưu |
+| Âm thanh | OGG, WAV hoặc MP3, tùy cách game lưu, hoặc luôn là WAV nếu chọn trong cài đặt |
 | Video, font, văn bản | Dữ liệu gốc |
 | Mesh, material, prefab, scene, asset khác | Định dạng văn bản của Unity |
 | Script | C#, mỗi assembly có một file `.asmdef` |
 | Shader | Chỉ có khung và các thuộc tính |
+
+Trong cài đặt có thể xuất thêm từng sprite dạng PNG và từng mesh dạng OBJ cho các phần mềm khác. Chúng nằm trong thư mục `Extra` cạnh `Assets`, nên Unity không import.
 
 Dùng bằng dòng lệnh:
 
@@ -78,6 +106,17 @@ rustripper-cli list <game>
 rustripper-cli show <game> --file <đường dẫn trong project>
 rustripper-cli export <game> --output <thư mục> [--only <chữ có trong đường dẫn>]
 ```
+
+| Tùy chọn | Giá trị, giá trị đầu là mặc định |
+|---|---|
+| `--scripts` | `full`, `declarations`, `none` |
+| `--folders` | `original`, `types` |
+| `--unity` | Phiên bản cho file không ghi phiên bản, ví dụ `2022.3.0f1` |
+| `--images` | `png`, `tga`, `bmp`, `jpg` |
+| `--sounds` | `original`, `wav` |
+| `--meta` | `yes`, `no` |
+| `--sprite-images` | `no`, `yes` |
+| `--mesh-models` | `no`, `yes` |
 
 ## Đọc code được khôi phục
 

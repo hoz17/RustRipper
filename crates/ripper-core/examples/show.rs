@@ -28,7 +28,7 @@ fn print(value: &Value, name: &str, level: usize) {
 
 fn main() -> ripper_io::Result<()> {
     let arguments: Vec<_> = std::env::args().skip(1).collect();
-    let game = Game::open(&arguments[..1], &Progress::default())?;
+    let game = Game::open(&arguments[..1], None, &Progress::default())?;
     let class: i32 = arguments[1].parse().unwrap();
     let mut shown = 0;
     for id in game.assets().filter(|&id| class == 0 || game.class_id(id) == class) {
