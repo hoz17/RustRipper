@@ -335,6 +335,12 @@ impl Game {
         self.script_names.get(&script)
     }
 
+    /// The stored fields of the class which an asset of the type `MonoScript` stands for.
+    pub fn script_fields(&self, script: AssetId) -> Option<ScriptFields> {
+        let name = self.script_name(script)?;
+        self.script_types.as_deref()?.fields(&name.assembly, &name.namespace, &name.class)
+    }
+
     /// A part of a file with the data of textures, meshes, sounds or videos.
     pub fn resource(&self, path: &str, offset: u64, size: u64) -> Result<Bytes> {
         let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();

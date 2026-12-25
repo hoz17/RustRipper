@@ -14,7 +14,7 @@ State of 2026-12-25, version 0.0.2. Change this file together with the code.
 | Scripts of IL2CPP games for other processors | Only declarations |
 | Shaders with programs for Vulkan, OpenGL or Direct3D 11 | Readable HLSL, one variant for each pass. Not tried in the Unity editor yet |
 | Shaders with programs only for Metal | Only a skeleton with the properties |
-| Animation clips and controllers | Written as the game stores them, the Unity editor cannot use them yet |
+| Animation clips and controllers | Written in the format of the editor. They match the original files of a project, but were not opened in the editor yet |
 | Prefabs of user interfaces | Exported, but not shown in the 3D view |
 
 ## Measurements
@@ -75,9 +75,18 @@ Unity 2021.3 (IL2CPP, x64) was only tried for reading assets and declarations. P
 - Lighting data and materials which come with Unity are not always connected to the ones of the editor.
 - `InternalsVisibleTo` is not written.
 
+## Animations
+
+Checked with three games:
+
+- In a game whose project is known, all 158 curves of the 10 clips have the names, values and settings of the original files, and all 9 controllers are the same. Only constant curves differ, because games do not contain where their points were, and the places of the states in the window of the editor.
+- All 897 545 points of 244 clips of another game have the times and values which AssetRipper finds.
+- Machines inside of other machines, blend trees and masks of layers did not occur in these games. The first two are only covered by a unit test, masks are not tested.
+- Names which cannot be found are replaced by made-up ones with the same checksum, such as `path_0x1B9C5CC6_miEgmGiEaa`. Animations work with them, because Unity compares the checksums.
+- Controllers of games before Unity 5 have no states.
+
 ## Next steps
 
 1. IL2CPP: the problems above, in the order of how many errors they cause, then unit tests for `arm64`
 2. Shaders: several variants, and programs for Metal
-3. Animations: the format of the editor
-4. A preview for user interfaces
+3. A preview for user interfaces and for animations

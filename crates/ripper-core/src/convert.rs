@@ -56,9 +56,13 @@ fn number(value: &Value, target: &Arc<TypeNode>) -> Value {
 
 /// Changes a number, a text or a reference if the value has the field. The path can lead through other fields.
 pub fn set(value: &mut Value, path: &str, content: impl Into<Content>) {
-    let Some(field) = path.split('.').try_fold(value, |value, name| value.get_mut(name)) else {
-        return;
-    };
+    if let Some(field) = path.split('.').try_fold(value, |value, name| value.get_mut(name)) {
+        fill(field, content);
+    }
+}
+
+/// Changes a number, a text, a reference or a list.
+pub fn fill(field: &mut Value, content: impl Into<Content>) {
     match (field, content.into()) {
         (Value::Bool(field), Content::Number(number)) => *field = number != 0.0,
         (Value::Int(field), Content::Number(number)) => *field = number as i64,

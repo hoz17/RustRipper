@@ -273,10 +273,10 @@ pub fn float_text(value: f32) -> String {
 
 fn number_text(exponential: String, plain: String, size: f64) -> String {
     if size.is_nan() {
-        return ".nan".to_owned();
+        return "NaN".to_owned();
     }
     if size.is_infinite() {
-        return if plain.starts_with('-') { "-.inf" } else { ".inf" }.to_owned();
+        return if plain.starts_with('-') { "-Infinity" } else { "Infinity" }.to_owned();
     }
     if size == 0.0 || (1e-4..1e15).contains(&size) {
         return plain;

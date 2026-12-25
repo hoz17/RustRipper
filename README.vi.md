@@ -146,7 +146,7 @@ Script của game Mono lấy từ code .NET nên rất gần bản gốc. Script
 | Script của game IL2CPP khác | Chỉ có khai báo |
 | Shader có chương trình Vulkan, OpenGL hoặc Direct3D 11 | Đọc được, mỗi pass một biến thể. Chưa thử trong Unity Editor |
 | Shader chỉ có Metal (game iOS) | Chỉ có khung |
-| Animation | Có xuất ra, nhưng Unity Editor chưa dùng được |
+| Animation clip, animator controller | Xuất đúng định dạng của Unity Editor, đã so với file gốc nhưng chưa mở thử trong Editor. Trong app chỉ xem được dạng chữ |
 | Xem trước prefab giao diện (UI) | Chưa có |
 
 Số liệu đo và danh sách lỗi đã biết nằm trong [docs/status.md](docs/status.md).

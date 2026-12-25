@@ -1,5 +1,6 @@
 //! The assets of a Unity game and their conversion to files which other programs can open.
 
+pub mod animation;
 pub mod assemblies;
 pub mod audio;
 pub mod class;

@@ -22,7 +22,7 @@ RustRipper opens Unity games, shows their files in the app, and exports them to 
 ## What is missing
 
 - Shaders with programs only for Metal, as in games for iOS, are written as a skeleton. Of the other shaders, each pass gets one variant.
-- Animation clips and controllers are not in the format of the Unity editor yet.
+- Animation clips and controllers are written in the format of the Unity editor, but were not opened in it yet. The app shows them as text.
 - IL2CPP games for other processors than ARM64 only get declarations without method bodies.
 - The app is only tested on Windows.
 

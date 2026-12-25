@@ -7,6 +7,7 @@ use rayon::prelude::*;
 use ripper_io::tpk::TypeDatabase;
 use ripper_io::{Bytes, Error, Pointer, Result, Value, bail};
 
+use crate::animation::{NEW_OBJECT, Names, NewObject, build_controller, fill_clip};
 use crate::class;
 use crate::convert::{add_tangent_modes, convert, set};
 use crate::game::{AssetId, Game};
@@ -99,6 +100,8 @@ pub struct Project {
     sprites: OnceLock<HashMap<AssetId, Vec<AssetId>>>,
     /// How many textures or sounds differ only in the extensions of their paths.
     similar_paths: OnceLock<HashMap<(FileKind, String), usize>>,
+    /// The names which animations refer to.
+    names: Names,
 }
 
 /// The folder for images and models which Unity does not need. It is beside `Assets`, so Unity ignores it.
@@ -173,6 +176,7 @@ impl Project {
             script_files: HashMap::new(),
             sprites: OnceLock::new(),
             similar_paths: OnceLock::new(),
+            names: Names::default(),
         };
         project.link_scripts();
         Ok(project)
@@ -241,6 +245,9 @@ impl Project {
         if pointer.is_null() {
             return "{fileID: 0}".to_owned();
         }
+        if pointer.file == NEW_OBJECT {
+            return format!("{{fileID: {}}}", pointer.path);
+        }
         let owner = &self.game.files[from.file as usize];
         if let Some(target) = self.game.resolve(from.file, pointer) {
             if let Some(&(target_file, number)) = self.locations.get(&target) {
@@ -284,12 +291,17 @@ impl Project {
 
     /// The value of an object with the fields which files of the editor have.
     pub fn editor_value(&self, id: AssetId) -> Result<Value> {
+        Ok(self.editor_objects(id)?.0)
+    }
+
+    /// The value of an object as in [`Self::editor_value`], and the objects which it consists of in the editor.
+    fn editor_objects(&self, id: AssetId) -> Result<(Value, Vec<NewObject>)> {
         let mut value = self.game.read(id)?;
         let class_id = self.game.class_id(id);
         inline_streamed_data(&self.game, &mut value);
         let version = self.game.version_of(id);
         let Some(mut tree) = TypeDatabase::get().editor_type(class_id, version) else {
-            return Ok(value);
+            return Ok((value, Vec::new()));
         };
         if class_id == class::MONO_BEHAVIOUR
             && let Value::Object(node, _) = &value
@@ -306,7 +318,11 @@ impl Project {
             add_tangent_modes(&mut result);
         }
         self.fill_editor_fields(id, class_id, &value, &mut result);
-        Ok(result)
+        let mut objects = Vec::new();
+        if class_id == class::ANIMATOR_CONTROLLER {
+            objects = build_controller(version, &|bone| self.names.path(&self.game, bone), &value, &mut result);
+        }
+        Ok((result, objects))
     }
 
     fn fill_editor_fields(&self, id: AssetId, class_id: i32, value: &Value, result: &mut Value) {
@@ -344,6 +360,7 @@ impl Project {
             }
             class::MESH => set(result, "m_MeshOptimizationFlags", -1),
             class::SPRITE => self.take_sprite_out_of_atlas(id, value, result),
+            class::ANIMATION_CLIP => fill_clip(&self.game, &self.names, id, value, result),
             _ => settings::fill_defaults(class_id, value, result, self.game.file(id).content.platform),
         }
     }
@@ -399,8 +416,17 @@ impl Project {
                 let mut writer = YamlWriter::new(&pointer);
                 writer.text.push('\n');
                 let number = self.locations.get(&id).map_or(0, |l| l.1);
-                match self.editor_value(id) {
-                    Ok(value) => writer.document(class_id, number, &self.game.class_name(class_id), &value),
+                match self.editor_objects(id) {
+                    Ok((mut value, objects)) => {
+                        if file.main.is_some_and(|main| main != id && self.game.class_id(main) == class::ANIMATOR_CONTROLLER) {
+                            // The scripts of states are not shown on their own.
+                            set(&mut value, "m_ObjectHideFlags", 1);
+                        }
+                        writer.document(class_id, number, &self.game.class_name(class_id), &value);
+                        for object in objects {
+                            writer.document(object.class_id, object.number, &self.game.class_name(object.class_id), &object.value);
+                        }
+                    }
                     Err(error) if file.objects.len() == 1 => return Err(error),
                     Err(_) => return Ok(String::new()),
                 }
@@ -968,6 +994,18 @@ impl Builder<'_> {
                 Some(_) => (FileKind::Font, "ttf"),
             };
             self.add(kind, font.id, objects, &font.name, extension);
+        }
+        // So are the scripts of the states of a controller.
+        for controller in summaries.iter().filter(|s| s.class_id == class::ANIMATOR_CONTROLLER) {
+            let Ok(value) = self.game.read(controller.id) else {
+                continue;
+            };
+            let mut objects = vec![controller.id];
+            for script in value.at("m_StateMachineBehaviours").items() {
+                let script = script.as_pointer().and_then(|script| self.game.resolve(controller.id.file, script));
+                objects.extend(script.filter(|s| by_id.contains_key(s) && !self.used.contains(s) && !objects.contains(s)));
+            }
+            self.add(FileKind::Asset, controller.id, objects, &controller.name, "controller");
         }
         let remaining: Vec<&Summary> = summaries.iter().filter(|s| !self.used.contains(&s.id) && !class::is_internal(s.class_id)).collect();
         // Finding out the format of some files needs their content.

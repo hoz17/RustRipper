@@ -51,6 +51,8 @@ flowchart LR
 
 **Damaged games must not crash the program.** Readers return errors with a text for the user. One asset which cannot be read does not stop an export: `export::Report` lists the failed files.
 
+**Animations are rebuilt.** Games store the curves of a clip as polynomials between points, with checksums instead of names. `animation/clip.rs` finds the slopes of the points, `animation/names.rs` finds the names by calculating the checksums of all names in the game, and `animation/controller.rs` creates the states and transitions, which are only numbered lists in games. These new objects have pointers to the file `NEW_OBJECT`.
+
 **Only crates in pure Rust are used.** Nobody needs a C compiler to build the program, and it is a single file without other libraries. Videos are the exception: they are decoded by Windows (`video_reader.rs`).
 
 ## The window

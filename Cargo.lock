@@ -2128,6 +2128,7 @@ dependencies = [
 name = "ripper-core"
 version = "0.0.4"
 dependencies = [
+ "crc32fast",
  "flate2",
  "glam",
  "half",
