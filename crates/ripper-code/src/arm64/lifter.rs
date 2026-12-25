@@ -539,7 +539,7 @@ impl<'a> Lifter<'a, '_> {
         if states.iter().all(|s| s.flags == first.flags) {
             result.flags = first.flags.clone();
         }
-        result.is_caught = states.iter().all(|s| s.is_caught);
+        result.caught = first.caught.filter(|_| states.iter().all(|s| s.caught.is_some()));
         result.facts = first.facts.iter().filter(|f| states.iter().all(|s| s.facts.contains(f))).cloned().collect();
         Some(result)
     }
@@ -1117,7 +1117,7 @@ impl<'a> Lifter<'a, '_> {
 
     /// After a `catch`, the method goes on with the code without exceptions.
     fn leave_handler(&mut self, mut exit: Exit) -> Exit {
-        if !self.state.is_caught {
+        if self.state.caught.is_none() {
             return exit;
         }
         let targets = match &mut exit {
@@ -1178,7 +1178,7 @@ impl<'a> Lifter<'a, '_> {
         }
         state.stack.retain(|_, slot| slot.value != Value::None);
         state.flags = Flags::None;
-        state.is_caught = false;
+        state.caught = None;
         state.set(0, Value::Unwound);
         if let Some(1) = self.flow.selectors.get(&pad) {
             state.set(1, Value::Number(1));

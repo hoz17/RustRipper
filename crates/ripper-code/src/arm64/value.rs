@@ -156,7 +156,7 @@ pub struct State {
     /// Places with values which are not known, because they are different at the start of a block
     pub mixed: BTreeMap<Location, usize>,
     /// Whether this is the code of a `catch`, after the test of the type
-    pub is_caught: bool,
+    pub caught: Option<VarId>,
 }
 
 impl Default for State {
@@ -164,7 +164,7 @@ impl Default for State {
         let mut registers = vec![Value::None; REGISTER_COUNT];
         registers[SP as usize] = Value::Stack(0);
         registers[ZR as usize] = Value::Number(0);
-        Self { registers, stack: BTreeMap::new(), flags: Flags::None, facts: Vec::new(), mixed: BTreeMap::new(), is_caught: false }
+        Self { registers, stack: BTreeMap::new(), flags: Flags::None, facts: Vec::new(), mixed: BTreeMap::new(), caught: None }
     }
 }
 

@@ -19,6 +19,7 @@ mod closures;
 pub(crate) mod flow;
 mod handlers;
 mod inlined;
+mod known;
 mod library;
 pub mod machines;
 mod pins;
@@ -181,6 +182,9 @@ impl Decompiler {
             self.restore_calls(context, &mut graph);
         }
         rename_backing_fields(&mut graph);
+        if matches!(self.source, Source::Arm64(_)) {
+            known::follow_numbers(&mut graph, context.variables.len(), first_local);
+        }
         fold(context, &mut graph);
         switches::restore_switches(&mut graph);
         graph.count_edges();
@@ -189,6 +193,11 @@ impl Decompiler {
             Simplifier { context, graph: &mut graph, usages: Vec::new() }.run();
             if kind != Some(Machine::Async) || !machines::restore_awaits(context, &mut graph) {
                 break;
+            }
+            // The ways on which the method paused are gone.
+            if matches!(self.source, Source::Arm64(_)) {
+                known::follow_numbers(&mut graph, context.variables.len(), first_local);
+                crate::arm64::cleanup::remove_unused(context, &mut graph);
             }
         }
         let mut block = structure::structure(&mut graph).ok_or_else(|| Error::new("the code is nested too deeply"))?;

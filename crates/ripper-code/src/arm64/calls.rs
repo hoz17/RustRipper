@@ -11,7 +11,7 @@ use super::value::*;
 use crate::ast::*;
 use crate::decompile::flow::assignment;
 use crate::decompile::stack::run_single;
-use crate::il;
+use crate::il::{self, field_definition_ref};
 use crate::model::*;
 
 /// The type which stands for all types in code which is shared by all of them
@@ -207,6 +207,10 @@ impl Lifter<'_, '_> {
 
     /// The variable for the exception of the current handler
     pub fn exception(&mut self) -> VarId {
+        // Behind the test it has another type.
+        if let Some(caught) = self.state.caught {
+            return caught;
+        }
         let context = self.flow.blocks[self.block].context;
         if let Some(known) = self.exceptions.get(&(context, 0)) {
             return *known;
@@ -241,7 +245,7 @@ impl Lifter<'_, '_> {
             }
         };
         let mut state = self.state.clone();
-        state.is_caught = true;
+        state.caught = Some(variable);
         state.replace(&mut |value| {
             if *value == Value::Expr(Expr::Variable(old)) {
                 *value = Value::Expr(Expr::Variable(variable));
@@ -666,12 +670,28 @@ impl Lifter<'_, '_> {
         }
     }
 
-    /// Reads an argument with a type.
     /// Whether the function which is called does not use an argument
     fn is_unused(program: &super::program::Program, cursor: &Cursor, register: Reg) -> bool {
         cursor.target.is_some_and(|t| !program.reads_argument(t, register))
     }
 
+    /// The object for a method which does not use it, so that native code does not set the register.
+    /// It is the object of this method, or for state machines the one which created the machine.
+    fn unused_object(&self, owner: &Type) -> Option<Expr> {
+        if self.method.is_static {
+            return None;
+        }
+        if self.context.owner == *owner {
+            return Some(Expr::This);
+        }
+        let code = self.context.code;
+        let machine = code.definition(&self.context.owner)?;
+        let index = code.get(machine).fields.iter().position(|f| &*f.name == "<>4__this")?;
+        let field = field_definition_ref(code, self.context.owner.clone(), (machine, index as u32));
+        (field.field_type == *owner).then(|| Expr::Field(Some(Box::new(Expr::This)), Arc::new(field)))
+    }
+
+    /// Reads an argument with a type.
     fn argument(&mut self, of: &Type, is_out: bool, cursor: &mut Cursor) -> Lift<Expr> {
         let register = match self.shape(of) {
             Shape::Float(_) if cursor.floats < 8 => Some((V0 + cursor.floats as Reg, &mut cursor.floats)),
@@ -850,8 +870,11 @@ impl Lifter<'_, '_> {
                 return self.finish_call(&method, Vec::new(), cursor, Some(Value::None), None, false);
             } else {
                 match object {
-                    Value::None if !self.method.is_static && self.context.owner == owner && Self::is_unused(self.program, &cursor, 0) => {
-                        values.push(Expr::This);
+                    Value::None
+                        if Self::is_unused(self.program, &cursor, 0)
+                            && let Some(object) = self.unused_object(&owner) =>
+                    {
+                        values.push(object);
                     }
                     Value::New(ref of, _) if is_constructor => {
                         if *of != owner {

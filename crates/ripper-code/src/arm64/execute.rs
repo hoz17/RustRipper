@@ -393,6 +393,9 @@ impl Lifter<'_, '_> {
                 _ => Err(gap("a number of several parts")),
             },
             Value::Expr(value) => {
+                if let Some(only) = self.only_field(value) {
+                    return self.integer_from(&Value::Expr(only), wide);
+                }
                 let of = self.context.type_of(value);
                 match (self.shape(&of), wide) {
                     (Shape::Integer(8, _), false) => Ok(self.context.convert(value.clone(), Primitive::I32, false)),
@@ -999,6 +1002,14 @@ impl Lifter<'_, '_> {
         if let Some(test) = self.compare_runtime(condition, n, m)? {
             return Ok(test);
         }
+        let only = |value: &Value| match value {
+            Value::Expr(inner) => self.only_field(inner).map(Value::Expr),
+            // An object in a structure
+            Value::Part(..) if wide => Some(self.narrow(value, 0, 8)).filter(|inner| matches!(inner, Value::Expr(_))),
+            _ => None,
+        };
+        let (only_n, only_m) = (only(n), only(m));
+        let (n, m) = (only_n.as_ref().unwrap_or(n), only_m.as_ref().unwrap_or(m));
         if let (Value::Number(a), Value::Number(b)) = (n, m) {
             let (a, b) = if wide { (*a, *b) } else { (i64::from(*a as i32), i64::from(*b as i32)) };
             let (x, y) = if wide { (a as u64, b as u64) } else { (u64::from(a as u32), u64::from(b as u32)) };

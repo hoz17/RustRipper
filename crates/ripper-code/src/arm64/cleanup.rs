@@ -131,9 +131,10 @@ pub fn is_removable(context: &Context, value: &Expr) -> bool {
 /// Removes assignments to variables which nothing with an effect needs.
 pub fn remove_unused(context: &Context, graph: &mut Graph) {
     let count = context.variables.len();
+    let is_reachable = graph.is_reachable();
     let mut sources: HashMap<VarId, Vec<VarId>> = HashMap::new();
     let mut open: Vec<VarId> = Vec::new();
-    for node in &graph.nodes {
+    for (node, _) in graph.nodes.iter().zip(is_reachable).filter(|(_, r)| *r) {
         for statement in &node.statements {
             match variable_assignment(statement) {
                 Some((variable, value)) => {

@@ -507,6 +507,7 @@ impl Lifter<'_, '_> {
                 }
             }
             (Shape::Object, Value::Parts(parts)) if matches!(parts.as_slice(), [(0, 8, _)]) => self.expect(&parts[0].2, of),
+            (Shape::Object, Value::Part(..)) if let inner @ Value::Expr(_) = self.narrow(value, 0, 8) => self.expect(&inner, of),
             (_, Value::Expr(value)) => self.convert_value(value, of, shape),
             (Shape::Pointer | Shape::Integer(8, _), Value::Place(place)) => Ok(match place {
                 Expr::Dereference(pointer, _) => (**pointer).clone(),
@@ -558,8 +559,19 @@ impl Lifter<'_, '_> {
             (Shape::Integer(4, _), Shape::Float(4)) => self.reinterpret(value, "Int32BitsToSingle", of),
             (Shape::Float(8), Shape::Integer(8, _)) => self.reinterpret(value, "DoubleToInt64Bits", of),
             (Shape::Integer(8, _), Shape::Float(8)) => self.reinterpret(value, "Int64BitsToDouble", of),
+            (Shape::Struct, _) if let Some(only) = self.only_field(value) => self.convert_value(&only, of, shape),
             _ => Err(gap(&format!("a value of the type {actual:?} as {shape:?}"))),
         }
+    }
+
+    /// The field of a structure which has only one, because registers do not show the difference
+    pub fn only_field(&self, value: &Expr) -> Option<Expr> {
+        let of = self.context.type_of(value);
+        if self.shape(&of) != Shape::Struct {
+            return None;
+        }
+        let size = self.size_of(&of).filter(|size| *size <= 8)?;
+        self.inner_field(value, &of, 0, size)
     }
 
     fn reinterpret(&mut self, value: &Expr, name: &str, of: &Type) -> Lift<Expr> {
