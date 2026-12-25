@@ -31,7 +31,7 @@ Options for exporting:
     --mesh-models yes|no               Also writes meshes as OBJ files
 The first of the choices is used if an option is missing, but there are no additional images and models then.";
 
-const OPTIONS: [&str; 12] = [
+const OPTIONS: [&str; 13] = [
     "output",
     "only",
     "file",
