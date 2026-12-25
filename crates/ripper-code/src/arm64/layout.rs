@@ -85,7 +85,7 @@ impl Layout {
     }
 }
 
-const MAX_DEPTH: u32 = 12;
+const MAX_DEPTH: u32 = 64;
 
 fn align(value: u32, alignment: u32) -> u32 {
     value.div_ceil(alignment) * alignment
@@ -130,29 +130,33 @@ impl Program {
     }
 
     pub fn layout(&self, of: &Type) -> Option<Arc<Layout>> {
-        self.layout_at(of, 0)
+        self.layout_at(of, 0, true)
     }
 
-    fn layout_at(&self, of: &Type, depth: u32) -> Option<Arc<Layout>> {
+    /// Static fields can have the type in which they are, so their sizes are found without the static fields of
+    /// that type. Such incomplete layouts are not kept, because other threads would use them.
+    fn layout_at(&self, of: &Type, depth: u32, is_full: bool) -> Option<Arc<Layout>> {
         if let Some(known) = self.layouts.read().ok()?.get(of) {
             return known.clone();
         }
         if depth > MAX_DEPTH {
             return None;
         }
-        let result = self.find_layout(of, depth).map(Arc::new);
-        self.layouts.write().ok()?.insert(of.clone(), result.clone());
+        let result = self.find_layout(of, depth, is_full).map(Arc::new);
+        if is_full {
+            self.layouts.write().ok()?.insert(of.clone(), result.clone());
+        }
         result
     }
 
-    fn measure(&self, of: &Type, depth: u32) -> Option<(u32, u32)> {
+    fn measure(&self, of: &Type, depth: u32, is_full: bool) -> Option<(u32, u32)> {
         match self.shape(of) {
-            Shape::Struct => self.layout_at(of, depth + 1).map(|l| (l.size, l.alignment)),
+            Shape::Struct => self.layout_at(of, depth + 1, is_full).map(|l| (l.size, l.alignment)),
             other => other.size().map(|s| (s.into(), s.into())),
         }
     }
 
-    fn find_layout(&self, of: &Type, depth: u32) -> Option<Layout> {
+    fn find_layout(&self, of: &Type, depth: u32, is_full: bool) -> Option<Layout> {
         let id = self.code.definition(of)?;
         let definition = self.code.get(id);
         let is_value = self.code.is_value_type(of);
@@ -168,7 +172,7 @@ impl Program {
             None => HEADER,
             Some(parent) if parent == Type::OBJECT => HEADER,
             // The offsets of types without type arguments are known anyway.
-            Some(parent) => self.layout_at(&parent, depth + 1).map(|l| l.size).or((!is_generic).then_some(HEADER))?,
+            Some(parent) => self.layout_at(&parent, depth + 1, is_full).map(|l| l.size).or((!is_generic).then_some(HEADER))?,
         };
         let is_explicit = definition.flags & type_flags::EXPLICIT != 0;
         if is_generic && is_explicit {
@@ -182,7 +186,13 @@ impl Program {
             }
             let reference = Arc::new(self.field(of, id, index as u32)?);
             let is_static = reference.is_static;
-            let measure = self.measure(&reference.field_type, depth);
+            if is_static && !is_full {
+                continue;
+            }
+            let measure = match is_static {
+                true if !is_generic => None,
+                _ => self.measure(&reference.field_type, depth, is_full && !is_static),
+            };
             let offset = if is_generic {
                 // The offsets follow from the sizes of the types.
                 if is_static && has_attribute(&self.code, &field.attributes, "ThreadStaticAttribute") {
@@ -218,17 +228,17 @@ impl Program {
             } else {
                 self.object_size(id)?.checked_sub(HEADER).filter(|s| *s > 0)?
             };
-            result.leaves = self.find_leaves(&result, depth);
+            result.leaves = self.find_leaves(&result, depth, is_full);
         }
         Some(result)
     }
 
-    fn find_leaves(&self, layout: &Layout, depth: u32) -> Option<Vec<Leaf>> {
+    fn find_leaves(&self, layout: &Layout, depth: u32, is_full: bool) -> Option<Vec<Leaf>> {
         let mut result: Vec<Leaf> = Vec::new();
         for (offset, field) in &layout.fields {
             match self.shape(&field.field_type) {
                 Shape::Struct => {
-                    let inner = self.layout_at(&field.field_type, depth + 1)?;
+                    let inner = self.layout_at(&field.field_type, depth + 1, is_full)?;
                     for leaf in inner.leaves.as_ref()? {
                         let path = std::iter::once(field.clone()).chain(leaf.path.iter().cloned()).collect();
                         result.push(Leaf { offset: offset + leaf.offset, path, ..*leaf });

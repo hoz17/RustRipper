@@ -503,6 +503,10 @@ impl Lifter<'_, '_> {
                     inner @ (Value::Expr(_) | Value::Number(_)) => self.expect(&inner, of),
                     // Smaller values are extended with zeros.
                     Value::Parts(parts) if matches!(parts.as_slice(), [(0, _, Value::Expr(_))]) => self.expect(&parts[0].2, of),
+                    Value::Parts(parts) => {
+                        let number = self.join_number(&parts, size > 4)?;
+                        self.expect(&Value::Expr(number), of)
+                    }
                     _ => Err(gap("a number of several parts")),
                 }
             }

@@ -390,6 +390,7 @@ impl Lifter<'_, '_> {
             Value::Part(..) | Value::Parts(_) => match self.narrow(value, 0, size) {
                 inner @ (Value::Expr(_) | Value::Number(_)) => self.integer_from(&inner, wide),
                 Value::Parts(parts) if matches!(parts.as_slice(), [(0, _, Value::Expr(_))]) => self.integer_from(&parts[0].2, wide),
+                Value::Parts(parts) => self.join_number(&parts, wide),
                 _ => Err(gap("a number of several parts")),
             },
             Value::Expr(value) => {
@@ -415,6 +416,57 @@ impl Lifter<'_, '_> {
             other if is_distance(other) => self.distance_number(other, wide).ok_or_else(|| gap("a distance")),
             other => Err(gap(&format!("a calculation with {}", super::structs::describe(other)))),
         }
+    }
+
+    /// A number whose parts have different sources, such as `(ulong)a << 32 | b`
+    pub fn join_number(&mut self, parts: &super::structs::Pieces, wide: bool) -> Lift<Expr> {
+        let to = if wide { Primitive::U64 } else { Primitive::U32 };
+        let mut constant = 0u64;
+        let mut result: Option<Expr> = None;
+        for (start, count, part) in parts {
+            let part = match part {
+                Value::Number(number) => {
+                    constant |= (*number as u64 & u64::MAX >> (64 - count.min(&8) * 8)) << (start * 8);
+                    continue;
+                }
+                Value::Expr(part) => part,
+                _ => return Err(gap("a number of several parts")),
+            };
+            let of = self.context.type_of(part);
+            let part = match self.shape(&of) {
+                _ if is_bool(&of) => Expr::Conditional(Box::new(part.clone()), Box::new(Expr::int(1)), Box::new(Expr::int(0))),
+                Shape::Integer(..) => part.clone(),
+                Shape::Float(4) => self.expect(&Value::Expr(part.clone()), &INT)?,
+                _ => return Err(gap("a number of several parts")),
+            };
+            // Numbers with a sign must not change the parts above.
+            let own = match count {
+                1 => Primitive::U8,
+                2 => Primitive::U16,
+                4 => Primitive::U32,
+                _ => return Err(gap("a number of several parts")),
+            };
+            let part = self.context.convert(part, own, false);
+            let part = self.context.convert(part, to, true);
+            let part = match start {
+                0 => part,
+                _ => self.context.binary(BinaryOp::ShiftLeft, true, part, Expr::int((start * 8) as i32)),
+            };
+            result = Some(match result {
+                Some(other) => self.context.binary(BinaryOp::Or, true, other, part),
+                None => part,
+            });
+        }
+        let constant_part = match to {
+            Primitive::U64 => Expr::Constant(Constant::U64(constant)),
+            _ => Expr::Constant(Constant::U32(constant as u32)),
+        };
+        let value = match result {
+            Some(value) if constant == 0 => value,
+            Some(value) => self.context.binary(BinaryOp::Or, true, value, constant_part),
+            None => constant_part,
+        };
+        Ok(self.keep(value))
     }
 
     fn integer(&mut self, d: Reg, op: BinaryOp, is_unsigned: bool, wide: bool, n: Reg, m: Reg) -> Lift<()> {
@@ -633,9 +685,14 @@ impl Lifter<'_, '_> {
                     vec![(0, size.into(), value.clone())]
                 }
                 Value::Part(_, _, size) => vec![(0, *size, value.clone())],
-                Value::Number(_) => {
+                Value::Number(number) => {
                     let other = if has_offset(a) { a } else { b };
                     let Value::Parts(other) = other else { return None };
+                    // Its upper bytes must not be lost.
+                    let bits = *number as u64 & u64::MAX >> (64 - size * 8);
+                    if bits >> (other[0].0 * 8) != 0 {
+                        return None;
+                    }
                     vec![(0, other[0].0, self.narrow(value, 0, other[0].0))]
                 }
                 _ => return None,

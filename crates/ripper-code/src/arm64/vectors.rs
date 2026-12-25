@@ -24,16 +24,8 @@ impl Lifter<'_, '_> {
     }
 
     /// The numbers which an instruction works with: the size of each and their count
-    fn arrangement(op: VectorOp, lanes: u8) -> (u32, u32) {
-        // One part of a register
-        if let (VectorOp::FillLane(_), 1) = (op, lanes) {
-            return (4, 1);
-        }
-        // The value has how many lanes there are. Two can be large or small ones.
-        if lanes != 2 {
-            return (if lanes == 4 { 4 } else { 16 / u32::from(lanes.max(1)) }, lanes.into());
-        }
-        (4, 2)
+    fn arrangement(lanes: u8) -> (u32, u32) {
+        (if lanes & LONG != 0 { 8 } else { 4 }, u32::from(lanes & !LONG))
     }
 
     /// Loads one number of a vector, or the same number for all of them.
@@ -60,7 +52,7 @@ impl Lifter<'_, '_> {
     /// Runs an instruction which calculates several numbers.
     pub fn vector(&mut self, op: &Op) -> Lift<()> {
         let &Op::Vector { op, lanes, d, n, m, lane } = op else { return Ok(()) };
-        let (size, count) = Self::arrangement(op, lanes);
+        let (size, count) = Self::arrangement(lanes);
         let double = size == 8;
         let selected = |lifter: &Self, register: Reg| -> Vec<Value> {
             match lane {
@@ -156,6 +148,35 @@ impl Lifter<'_, '_> {
             VectorOp::InsertLane(to, from) => self.insert_lane(d, 4, to, self.narrow(self.state.get(n), u32::from(from) * 4, 4))?,
             VectorOp::InsertLane64(to, from) => self.insert_lane(d, 8, to, self.narrow(self.state.get(n), u32::from(from) * 8, 8))?,
             VectorOp::Insert(to) => self.insert_lane(d, 4, to, self.narrow(self.state.get(n), 0, 4))?,
+            VectorOp::Insert64(to) => self.insert_lane(d, 8, to, self.narrow(self.state.get(n), 0, 8))?,
+            VectorOp::Narrow | VectorOp::NarrowHigh => {
+                let start = if op == VectorOp::Narrow { 0 } else { 4 };
+                let value = self.state.get(n);
+                let result = (0..count).map(|i| self.narrow(value, i * 8 + start, 4)).collect();
+                self.set_lanes(d, 4, result);
+            }
+            VectorOp::Widen(_) | VectorOp::ToDouble | VectorOp::ToSingle => {
+                let from = if op == VectorOp::ToSingle { 8 } else { 4 };
+                let mut result = Vec::new();
+                for value in self.lanes(n, from, count) {
+                    if value == Value::None {
+                        result.push(Value::None);
+                        continue;
+                    }
+                    let (value, to, is_unsigned) = match op {
+                        VectorOp::Widen(true) => (self.integer_from(&value, false)?, Primitive::I64, false),
+                        VectorOp::Widen(_) => {
+                            let value = self.integer_from(&value, false)?;
+                            (self.context.convert(value, Primitive::U32, false), Primitive::U64, true)
+                        }
+                        VectorOp::ToDouble => (self.float_from(&value, false)?, Primitive::F64, false),
+                        _ => (self.float_from(&value, true)?, Primitive::F32, false),
+                    };
+                    let value = self.context.convert(value, to, is_unsigned);
+                    result.push(Value::Expr(self.keep(value)));
+                }
+                self.set_lanes(d, 12 - from, result);
+            }
             VectorOp::Extract(from) => {
                 let value = self.narrow(self.state.get(n), u32::from(from) * 4, 4);
                 self.state.set(d, value);
@@ -169,38 +190,21 @@ impl Lifter<'_, '_> {
                 let values = vec![of(n), of(m)];
                 self.set_lanes(d, 8, values);
             }
+            // Halves can be numbers with 64 bits, which have no lanes with 32 bits.
+            VectorOp::Join(2) => {
+                let (a, b) = (self.lanes(n, 8, 2), self.lanes(m, 8, 2));
+                self.set_lanes(d, 8, arranged(VectorOp::Join(1), &a, &b));
+            }
             VectorOp::ZipLow
             | VectorOp::ZipHigh
             | VectorOp::TakeEven
             | VectorOp::TakeOdd
             | VectorOp::TransposeEven
-            | VectorOp::TransposeOdd => {
+            | VectorOp::TransposeOdd
+            | VectorOp::ReversePairs
+            | VectorOp::Join(_) => {
                 let (a, b) = (self.lanes(n, size, count), self.lanes(m, size, count));
-                let half = count as usize / 2;
-                let all: Vec<Value> = a.iter().chain(&b).cloned().collect();
-                let result = (0..count as usize)
-                    .map(|i| match op {
-                        VectorOp::ZipLow => [&a, &b][i % 2][i / 2].clone(),
-                        VectorOp::ZipHigh => [&a, &b][i % 2][half + i / 2].clone(),
-                        VectorOp::TakeEven => all[i * 2].clone(),
-                        VectorOp::TakeOdd => all[i * 2 + 1].clone(),
-                        VectorOp::TransposeEven => [&a, &b][i % 2][i / 2 * 2].clone(),
-                        _ => [&a, &b][i % 2][i / 2 * 2 + 1].clone(),
-                    })
-                    .collect();
-                self.set_lanes(d, size, result);
-            }
-            VectorOp::Join(start) => {
-                let total = size * count;
-                let start = u32::from(start);
-                let (low, high) = (self.narrow(self.state.get(n), start, total - start), self.narrow(self.state.get(m), 0, start));
-                let parts = [(0, total - start, low), (total - start, start, high)].into_iter().filter(|p| p.2 != Value::None).collect();
-                self.state.set(d, Self::joined(parts, total));
-            }
-            VectorOp::ReversePairs => {
-                let values = self.lanes(n, 4, count);
-                let result = (0..count as usize).map(|i| values[i ^ 1].clone()).collect();
-                self.set_lanes(d, 4, result);
+                self.set_lanes(d, size, arranged(op, &a, &b));
             }
             VectorOp::MultiplyAdd | VectorOp::MultiplySubtract => {
                 let (a, b, sums) = (self.lanes(n, size, count), selected(self, m), self.lanes(d, size, count));
@@ -220,8 +224,11 @@ impl Lifter<'_, '_> {
                 self.set_lanes(d, size, result);
             }
             VectorOp::AddPairs => {
-                let (a, b) = (self.lanes(n, size, count), self.lanes(m, size, count));
-                let all: Vec<Value> = a.into_iter().chain(b).collect();
+                let mut all = self.lanes(n, size, count.max(2));
+                // The instruction for one number adds the two numbers of one register.
+                if count > 1 {
+                    all.extend(self.lanes(m, size, count));
+                }
                 let mut result = Vec::new();
                 for pair in all.chunks(2).take(count as usize) {
                     if pair.contains(&Value::None) {
@@ -234,16 +241,22 @@ impl Lifter<'_, '_> {
                 }
                 self.set_lanes(d, size, result);
             }
-            VectorOp::FromSigned | VectorOp::FromUnsigned | VectorOp::ToSigned => {
+            VectorOp::FromSigned | VectorOp::FromUnsigned | VectorOp::ToSigned | VectorOp::ToUnsigned => {
                 let mut result = Vec::new();
                 for value in self.lanes(n, size, count) {
                     if value == Value::None {
                         result.push(Value::None);
                         continue;
                     }
-                    let value = if op == VectorOp::ToSigned {
+                    let value = if matches!(op, VectorOp::ToSigned | VectorOp::ToUnsigned) {
                         let value = self.float_from(&value, double)?;
-                        self.context.convert(value, if double { Primitive::I64 } else { Primitive::I32 }, false)
+                        let to = match (op, double) {
+                            (VectorOp::ToSigned, true) => Primitive::I64,
+                            (VectorOp::ToSigned, false) => Primitive::I32,
+                            (_, true) => Primitive::U64,
+                            _ => Primitive::U32,
+                        };
+                        self.context.convert(value, to, false)
                     } else {
                         let value = self.integer_from(&value, double)?;
                         self.context.convert(value, if double { Primitive::F64 } else { Primitive::F32 }, op == VectorOp::FromUnsigned)
@@ -352,5 +365,54 @@ impl Lifter<'_, '_> {
         }
         let (a, b) = (Value::Expr(self.float_from(&a, double)?), Value::Expr(self.float_from(&b, double)?));
         self.choose(condition, a, b)
+    }
+}
+
+/// The lanes of the result of an instruction which only moves lanes of two registers
+fn arranged<T: Clone>(op: VectorOp, a: &[T], b: &[T]) -> Vec<T> {
+    let count = a.len();
+    let both = |index: usize| if index < count { a[index].clone() } else { b[index - count].clone() };
+    let turns = |index: usize, lane: usize| if index % 2 == 0 { a[lane].clone() } else { b[lane].clone() };
+    let lane = |i: usize| match op {
+        VectorOp::ZipLow => turns(i, i / 2),
+        VectorOp::ZipHigh => turns(i, count / 2 + i / 2),
+        VectorOp::TakeEven => both(i * 2),
+        VectorOp::TakeOdd => both(i * 2 + 1),
+        VectorOp::TransposeEven => turns(i, i / 2 * 2),
+        VectorOp::TransposeOdd => turns(i, i / 2 * 2 + 1),
+        VectorOp::ReversePairs => a[i ^ 1].clone(),
+        VectorOp::Join(start) => both(i + usize::from(start)),
+        _ => a[i].clone(),
+    };
+    (0..count).map(lane).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lanes_are_moved_like_in_the_manual() {
+        let moved = |op| arranged(op, &[0, 1, 2, 3], &[4, 5, 6, 7]);
+        assert_eq!(moved(VectorOp::ZipLow), [0, 4, 1, 5]);
+        assert_eq!(moved(VectorOp::ZipHigh), [2, 6, 3, 7]);
+        assert_eq!(moved(VectorOp::TakeEven), [0, 2, 4, 6]);
+        assert_eq!(moved(VectorOp::TakeOdd), [1, 3, 5, 7]);
+        assert_eq!(moved(VectorOp::TransposeEven), [0, 4, 2, 6]);
+        assert_eq!(moved(VectorOp::TransposeOdd), [1, 5, 3, 7]);
+        assert_eq!(moved(VectorOp::ReversePairs), [1, 0, 3, 2]);
+        // `ext v0.16b, v1.16b, v2.16b, #4`
+        assert_eq!(moved(VectorOp::Join(1)), [1, 2, 3, 4]);
+        assert_eq!(arranged(VectorOp::Join(1), &[0, 1], &[2, 3]), [1, 2]);
+    }
+
+    #[test]
+    fn the_size_of_lanes_does_not_depend_on_their_count() {
+        assert_eq!(Lifter::arrangement(4), (4, 4));
+        assert_eq!(Lifter::arrangement(2), (4, 2));
+        // `fmul s0, s1, v2.s[1]` and `faddp s0, v1.2s`
+        assert_eq!(Lifter::arrangement(1), (4, 1));
+        assert_eq!(Lifter::arrangement(2 | LONG), (8, 2));
+        assert_eq!(Lifter::arrangement(1 | LONG), (8, 1));
     }
 }

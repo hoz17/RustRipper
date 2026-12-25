@@ -164,6 +164,9 @@ pub enum Fp2 {
     Distance,
 }
 
+/// A flag in the number of lanes which means lanes with 64 bits. Others have 32 bits.
+pub const LONG: u8 = 0x10;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VectorOp {
     Constant(u64),
@@ -228,6 +231,16 @@ pub enum VectorOp {
     IntMaximum,
     IntMinimum,
     ReversePairs,
+    /// A general register into a lane with 64 bits
+    Insert64(u8),
+    /// The lower or upper half of each lane with 64 bits
+    Narrow,
+    NarrowHigh,
+    /// Lanes with 32 bits as numbers with 64 bits. The flag means numbers with a sign.
+    Widen(bool),
+    ToDouble,
+    ToSingle,
+    ToUnsigned,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -872,6 +885,18 @@ impl Word {
             }
         }
         if let Some(lane) = long {
+            if self.is(0xffe0_fc00, 0x4e00_0400) {
+                return make(FillLane(lane), 2 | LONG);
+            }
+            if self.is(0xffe0_fc00, 0x5e00_0400) {
+                return make(FillLane(lane), 1 | LONG);
+            }
+            if self.is(0xffe0_fc00, 0x4e00_0c00) {
+                return Some(Op::Vector { op: Fill, lanes: 2 | LONG, d, n: self.r(5), m, lane: None });
+            }
+            if self.is(0xffe0_fc00, 0x4e00_1c00) {
+                return Some(Op::Vector { op: Insert64(lane), lanes, d, n: self.r(5), m, lane: None });
+            }
             if self.is(0xffe0_bc00, 0x6e00_0400) {
                 return make(InsertLane64(lane, self.bits(14, 1) as u8), 4);
             }
@@ -881,6 +906,49 @@ impl Word {
         }
         if matches!(self.0 & 0xffe0_fc00, 0x4ec0_3800 | 0x4ec0_1800 | 0x4ec0_2800 | 0x4ec0_7800 | 0x4ec0_5800 | 0x4ec0_6800) {
             return make(Zip64(self.bits(14, 1) as u8), 4);
+        }
+        // Two numbers with 64 bits
+        let long = match self.0 & 0xffe0_fc00 {
+            0x4e60_d400 => Some(Add),
+            0x4ee0_d400 => Some(Subtract),
+            0x6e60_dc00 => Some(Multiply),
+            0x6e60_fc00 => Some(Divide),
+            0x6ee0_d400 => Some(Distance),
+            0x4e60_f400 | 0x4e60_c400 => Some(Maximum),
+            0x4ee0_f400 | 0x4ee0_c400 => Some(Minimum),
+            0x4e60_cc00 => Some(MultiplyAdd),
+            0x4ee0_cc00 => Some(MultiplySubtract),
+            0x6e60_d400 => Some(AddPairs),
+            0x4e60_e400 => Some(Equal(false)),
+            0x6e60_e400 => Some(GreaterOrEqual(false)),
+            0x6ee0_e400 => Some(Greater(false)),
+            0x4ee0_8400 => Some(IntAdd),
+            0x6ee0_8400 => Some(IntSubtract),
+            _ => match self.0 & 0xffff_fc00 {
+                0x6ee0_f800 => Some(Negate),
+                0x4ee0_f800 => Some(Absolute),
+                0x6ee1_f800 => Some(Root),
+                0x4e61_d800 => Some(FromSigned),
+                0x6e61_d800 => Some(FromUnsigned),
+                0x4ee1_b800 => Some(ToSigned),
+                0x6ee1_b800 => Some(ToUnsigned),
+                0x4ee0_d800 => Some(Equal(true)),
+                0x6ee0_c800 => Some(GreaterOrEqual(true)),
+                0x4ee0_c800 => Some(Greater(true)),
+                0x6ee0_d800 => Some(LessOrEqual),
+                0x4ee0_e800 => Some(Less),
+                // From two lanes with 32 bits, or to them
+                0x0ea1_2800 => Some(Narrow),
+                0x0f20_8400 => Some(NarrowHigh),
+                0x0f20_a400 => Some(Widen(true)),
+                0x2f20_a400 => Some(Widen(false)),
+                0x0e61_7800 => Some(ToDouble),
+                0x0e61_6800 => Some(ToSingle),
+                _ => None,
+            },
+        };
+        if let Some(op) = long {
+            return make(op, 2 | LONG);
         }
         let op = match self.0 & 0xbfe0_fc00 {
             0x0e20_d400 => Add,
@@ -923,6 +991,7 @@ impl Word {
                 0x0e21_d800 => FromSigned,
                 0x2e21_d800 => FromUnsigned,
                 0x0ea1_b800 => ToSigned,
+                0x2ea1_b800 => ToUnsigned,
                 0x0ea0_0800 => ReversePairs,
                 0x0ea0_d800 => Equal(true),
                 0x2ea0_c800 => GreaterOrEqual(true),
@@ -941,6 +1010,16 @@ impl Word {
     fn vector_rest(self, lanes: u8) -> Option<Op> {
         let (d, n, m) = (self.v(0), self.v(5), self.v(16));
         // All lanes with the same lane of the other register
+        let long = match self.0 & 0xffe0_f400 {
+            0x4fc0_9000 | 0x5fc0_9000 => Some(VectorOp::Multiply),
+            0x4fc0_1000 | 0x5fc0_1000 => Some(VectorOp::MultiplyAdd),
+            0x4fc0_5000 | 0x5fc0_5000 => Some(VectorOp::MultiplySubtract),
+            _ => None,
+        };
+        if let Some(op) = long {
+            let count = if self.bit(28) { 1 } else { 2 };
+            return Some(Op::Vector { op, lanes: count | LONG, d, n, m, lane: Some(self.bits(11, 1) as u8) });
+        }
         let op = match self.0 & 0x9fc0_f400 {
             0x0f80_9000 | 0x1f80_9000 => Some(VectorOp::Multiply),
             0x0f80_1000 | 0x1f80_1000 => Some(VectorOp::MultiplyAdd),
@@ -960,6 +1039,7 @@ impl Word {
         let double = self.bit(22);
         match self.0 & 0xffff_fc00 {
             0x7e30_d800 => return Some(Op::Vector { op: VectorOp::AddPairs, lanes: 1, d, n, m, lane: None }),
+            0x7e70_d800 => return Some(Op::Vector { op: VectorOp::AddPairs, lanes: 1 | LONG, d, n, m, lane: None }),
             0x5ea1_b800 => return Some(Op::Vector { op: VectorOp::ToSigned, lanes: 1, d, n, m, lane: None }),
             0x5e21_d800 | 0x5e61_d800 => return Some(Op::Fp1 { op: Fp1::FromSigned, double, d, n }),
             0x7e21_d800 | 0x7e61_d800 => return Some(Op::Fp1 { op: Fp1::FromUnsigned, double, d, n }),
@@ -1135,8 +1215,12 @@ mod tests {
         assert_eq!(at(0x54ffffe1), Op::BranchIf(Condition::NotEqual, 0xffc));
         // fmov s0, #1.0; fcmp s0, #0.0
         assert_eq!(at(0x1e2e1000), Op::FpSet { double: false, d: V0, value: 1.0 });
-        // `faddp v0.2d, v1.2d, v2.2d`, `mrs x3, …`, `swp x1, x2, [x3]` and `ld2 { v31, v0 }, [x5], …`
-        assert_eq!(at(0x6e62_d420), Op::Unknown(1 << V0));
+        // `faddp v0.2d, v1.2d, v2.2d`, `fmul d0, d1, v2.d[1]` and `shrn v3.2s, v1.2d, #32`
+        let vector = |op, lanes, d, n, m, lane| Op::Vector { op, lanes, d: V0 + d, n: V0 + n, m: V0 + m, lane };
+        assert_eq!(at(0x6e62_d420), vector(VectorOp::AddPairs, 2 | LONG, 0, 1, 2, None));
+        assert_eq!(at(0x5fc2_9820), vector(VectorOp::Multiply, 1 | LONG, 0, 1, 2, Some(1)));
+        assert_eq!(at(0x0f20_8423), vector(VectorOp::NarrowHigh, 2 | LONG, 3, 1, 0, None));
+        // `mrs x3, …`, `swp x1, x2, [x3]` and `ld2 { v31, v0 }, [x5], …`
         assert_eq!(at(0xd538_0003), Op::Unknown(1 << 3));
         assert_eq!(at(0xf821_8062), Op::Unknown(1 << 2 | 1 << 1 | 1 << 0));
         assert_eq!(at(0x4cdf_88bf), Op::Unknown(1 << (V0 + 31) | 0b111 << V0 | 1 << 5));
