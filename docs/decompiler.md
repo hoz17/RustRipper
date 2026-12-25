@@ -26,12 +26,18 @@ The order is in `Decompiler::read_block` and `Decompiler::decompile` (`decompile
 | 4 | `flow`, `split`, `switches` | Simplifies: removes helper variables, joins conditions, finds `switch` |
 | 5 | `structure` | Makes nested statements: `if`, loops, `try` |
 | 6 | `closures` | Puts lambda expressions and local functions back |
-| 7 | `access` | IL2CPP only: uses properties instead of private fields |
-| 8 | `polish` | Finds `foreach`, `using`, `lock`, `??`, texts with values and so on |
-| 9 | `rules`, `pins`, `types` | Adds conversions and whatever else C# demands |
-| 10 | `variables` | Chooses names and places the declarations |
+| 7 | `whole`, `access` | IL2CPP only: assigns whole structures instead of their fields, and uses properties instead of private fields |
+| 8 | `loops` | IL2CPP only: turns `if (n >= 1) do { … } while (i < n);` into the loop it was |
+| 9 | `polish` | Finds `for`, `foreach`, `using`, `lock`, `??`, texts with values and so on |
+| 10 | `operators` | IL2CPP only: finds the operators of vectors in the calculations with their parts |
+| 11 | `casts`, `rules`, `pins`, `types` | Adds conversions and whatever else C# demands |
+| 12 | `variables` | Chooses names and places the declarations |
 
 `names` and `source` then write the file, with the `using` lines it needs.
+
+`known` runs between steps 3 and 4. Native code gives each way out of a protected part a number and compares it behind the part. The module follows these numbers and removes the ways which cannot be taken.
+
+`needs` looks at all finished methods: if one uses a private member of another class, this member has to become `internal`. Therefore some files can only be written after all others were read.
 
 **The order matters.** For example, awaits are only recognized after the calls of the awaiter are restored (step 3 also runs inside of step 2), and names must come last because all other steps can add variables.
 
@@ -55,6 +61,7 @@ Unity turns the .NET code into C++, and a compiler turns that into native code. 
 | `lifter` | Runs the blocks and joins the values at their starts |
 | `execute`, `memory`, `calls`, `vectors`, `structs` | What instructions do |
 | `walks` | Loops which count addresses instead of indices |
+| `division` | Divisions, which processors do as multiplications with large numbers |
 | `pads`, `regions` with `unwind` | `catch` and `finally`, from the tables for exceptions |
 | `splice` | Parts of methods which the compiler moved into functions of their own |
 | `cleanup` | Removes what is only there because of the registers |
@@ -81,6 +88,8 @@ Compilers copy short methods into their callers. The result would use private fi
 ## What can go wrong
 
 - **An instruction with a wrong meaning gives wrong code without a gap.** Once, large constants were wrong because one instruction shifted them twice. Compare numbers and texts with a reference after changes in `decoder` or `execute`.
+- **Registers have bits, not values.** A constant in an integer register can be a `float`. It has to be converted by its bits (`constant_of`) at each place where it gets its type.
+- **Results must not depend on the order** in which threads work. Incomplete layouts of types must not be stored for others, for example.
 - **An exception handler which is not understood** makes a gap. It must never be left out silently.
 - **A wrong match in `inlined`** hides code. It is better to leave private members in the code than to accept a match which does not fit completely.
 

@@ -39,7 +39,7 @@ The examples are tools for looking at a game: `cargo run --release -p <crate> --
 |---|---|---|
 | `ripper-io` | `check` | Objects which do not match their types |
 | `ripper-core` | `summary` | What is in a game |
-| `ripper-core` | `show`, `tree` | The values of objects and the fields of classes |
+| `ripper-core` | `show`, `tree`, `type_trees` | The values of objects and the fields of classes |
 | `ripper-core` | `textures`, `sounds`, `meshes`, `models` | Converts all assets of a kind and reports errors |
 | `ripper-core` | `export` | Exports a project without scripts |
 | `ripper-code` | `decompile <game>` | How many methods can be read, and the reasons for the others |

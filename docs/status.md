@@ -1,6 +1,6 @@
 # Status
 
-State of 2026-12-25, version 0.0.2. Change this file together with the code.
+State of 2026-12-25, version 0.0.5. Change this file together with the code.
 
 ## What works
 
@@ -24,9 +24,9 @@ Measured with one game of each kind, so other games can give other results.
 | | Mono, Unity 6000.3 | IL2CPP ARM64, Unity 6000.3 |
 |---|---|---|
 | Methods with code | 220 229 | 130 939 |
-| Read without gaps | 220 224 | 115 677 (88.3 %) |
-| The same for the code of the game itself | all | 7 251 of 7 444 (97.4 %) |
-| Compile errors | 195 in 6 171 files | 603 in 798 files of the game itself |
+| Read without gaps | 220 224 | 117 377 (89.6 %) |
+| The same for the code of the game itself | all | 7 324 of 7 444 (98.4 %) |
+| Compile errors | 195 in 6 171 files | 40 in 798 files of the game itself |
 
 Shaders of two Android games with programs for Vulkan, and of two Windows games with programs for Direct3D 11:
 
@@ -43,7 +43,9 @@ For Direct3D, the HLSL was also compiled again, and each kind of instruction occ
 
 Of the 1 866 programs for OpenGL in the Android games, 1 846 can be read. The first game has the same shaders for Vulkan and OpenGL. With the same inputs, both forms give the same results for 424 of 468 programs. As far as checked, the others differ in the depth or the direction of the vertical axis, where the two systems are not the same.
 
-About half of the 603 errors come from the assemblies used for the check, which do not have the correct content, and not from the scripts.
+The scripts of the game itself are compiled against the assemblies of the original project. 7 of the 40 errors come from these assemblies and not from the scripts. Numbers in this file before version 0.0.5 were measured with made-up assemblies and are much higher.
+
+Of the 13 375 calls which the original code of the game has in the compared methods, 13 131 are in the exported scripts. Most of the others are in code which the compiler changed. 17 methods miss calls without a note about it.
 
 "Without gaps" means that each instruction was understood. It does not mean that the C# code is right.
 
@@ -54,11 +56,10 @@ Unity 2021.3 (IL2CPP, x64) was only tried for reading assets and declarations. P
 **Scripts of IL2CPP games**
 
 - Calls which the compiler removed are not always recognized. The code then uses private members, for example `List<T>._items` or `Bounds.m_Center`.
-- Private members of the game which are used by other classes are not made `internal`.
-- Divisions by constants are shown as multiplications with large numbers.
+- Divisions of numbers with 64 bits by constants are shown as multiplications with large numbers.
 - `float.IsNaN` and similar tests are shown as tests of bits.
-- Most vector instructions, which mainly mathematical libraries use, are missing.
-- Some `async` methods keep a part of the code of the compiler at the end.
+- Many vector instructions, which mainly mathematical libraries use, are missing.
+- Some loops are written as `do` behind an `if`, although the original is a `for` loop.
 
 **Scripts of all games**
 
@@ -73,7 +74,6 @@ Unity 2021.3 (IL2CPP, x64) was only tried for reading assets and declarations. P
 **Export**
 
 - Lighting data and materials which come with Unity are not always connected to the ones of the editor.
-- `InternalsVisibleTo` is not written.
 
 ## Animations
 
