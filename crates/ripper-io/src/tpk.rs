@@ -29,6 +29,7 @@ struct PackedNode {
     children: Vec<u16>,
 }
 
+/// The type trees of all classes in all versions of Unity. They are put together when they are needed.
 pub struct TypeDatabase {
     versions: Vec<UnityVersion>,
     classes: HashMap<i32, Vec<(UnityVersion, Option<ClassTypes>)>>,
@@ -127,10 +128,12 @@ impl TypeDatabase {
         Ok(Self { versions, classes, common_strings, nodes, strings, built })
     }
 
+    /// All versions in the database, from the oldest to the newest.
     pub fn versions(&self) -> &[UnityVersion] {
         &self.versions
     }
 
+    /// The numbers of all classes in the database.
     pub fn class_ids(&self) -> impl Iterator<Item = i32> {
         self.classes.keys().copied()
     }

@@ -36,6 +36,7 @@ impl Lifter<'_, '_> {
         (4, 2)
     }
 
+    /// Loads one number of a vector, or the same number for all of them.
     pub fn load_lane(&mut self, size: u8, d: Reg, base: Reg, lane: Option<u8>, lanes: u8) -> Lift<()> {
         let address = self.state.get(base).clone();
         let old = self.state.get(d).clone();
@@ -56,6 +57,7 @@ impl Lifter<'_, '_> {
         Ok(())
     }
 
+    /// Runs an instruction which calculates several numbers.
     pub fn vector(&mut self, op: &Op) -> Lift<()> {
         let &Op::Vector { op, lanes, d, n, m, lane } = op else { return Ok(()) };
         let (size, count) = Self::arrangement(op, lanes);

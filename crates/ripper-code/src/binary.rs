@@ -14,6 +14,7 @@ pub enum Machine {
     Arm64,
 }
 
+/// A part of the memory with the same permissions.
 pub struct Segment {
     pub address: u64,
     pub data: Bytes,
@@ -26,6 +27,7 @@ impl Segment {
     }
 }
 
+/// A native program. All addresses are those which it has in the memory.
 pub struct Binary {
     pub machine: Machine,
     /// Sorted by address
@@ -56,6 +58,7 @@ impl Binary {
         if matches!(self.machine, Machine::X86 | Machine::Arm) { 4 } else { 8 }
     }
 
+    /// The part of the memory with an address.
     pub fn segment(&self, address: u64) -> Option<&Segment> {
         let index = self.segments.partition_point(|s| s.address <= address);
         self.segments.get(index.checked_sub(1)?).filter(|s| s.range().contains(&address))
@@ -84,6 +87,7 @@ impl Binary {
         if self.pointer_size() == 4 { self.u32(address).map(u64::from) } else { self.u64(address) }
     }
 
+    /// Several pointers or numbers of the size of a pointer.
     pub fn words(&self, address: u64, count: usize) -> Result<Vec<u64>> {
         if count == 0 {
             return Ok(Vec::new());
@@ -93,6 +97,7 @@ impl Binary {
         Ok(self.bytes(address, length)?.chunks_exact(size).map(to_word).collect())
     }
 
+    /// The text which starts at an address and ends with a zero.
     pub fn text(&self, address: u64) -> Option<&str> {
         let memory = self.memory(address)?;
         let end = memory.iter().position(|&b| b == 0)?;

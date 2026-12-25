@@ -7,8 +7,10 @@ use crate::model::*;
 /// The number of a variable or parameter in [`MethodBody::variables`]
 pub type VarId = u32;
 
+/// Statements which run one after the other.
 pub type Block = Vec<Stmt>;
 
+/// A method of the game by its type and its position there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct MethodId {
     pub owner: TypeId,
@@ -16,6 +18,7 @@ pub struct MethodId {
     pub index: u32,
 }
 
+/// A parameter or local variable of a method.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Variable {
     pub name: String,
@@ -56,6 +59,7 @@ impl ReferenceKind {
     }
 }
 
+/// The code of a method, ready to be written.
 #[derive(Clone, Debug, Default)]
 pub struct MethodBody {
     /// The parameters come first.
@@ -68,6 +72,7 @@ pub struct MethodBody {
     pub is_unsafe: bool,
 }
 
+/// The call of another constructor before the body, `: base(...)` or `: this(...)`.
 #[derive(Clone, Debug)]
 pub struct ConstructorCall {
     pub is_base: bool,
@@ -101,6 +106,7 @@ pub struct MethodRef {
     pub is_inferred: bool,
 }
 
+/// A field as code uses it, with the type arguments of its owner.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FieldRef {
     pub owner: Type,
@@ -211,6 +217,7 @@ pub enum Initializer {
     Index(Vec<Expr>, Expr),
 }
 
+/// A lambda expression with its own body.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Lambda {
     pub delegate: Type,
@@ -247,6 +254,7 @@ pub enum Stmt {
     Comment(String),
 }
 
+/// A `catch` clause.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Catch {
     /// Nothing if all exceptions are caught
@@ -256,6 +264,7 @@ pub struct Catch {
     pub block: Block,
 }
 
+/// A function which is declared inside of a method.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LocalFunction {
     pub name: String,
@@ -277,6 +286,7 @@ impl Expr {
         Expr::Constant(Constant::Bool(value))
     }
 
+    /// The value of a constant integer.
     pub fn as_int(&self) -> Option<i64> {
         match self {
             Expr::Constant(constant) => constant.as_i64(),
@@ -465,6 +475,7 @@ impl Stmt {
         }
     }
 
+    /// Calls a function for the expressions of a statement, but not for those in nested statements.
     pub fn expressions<'a>(&'a self, action: &mut dyn FnMut(&'a Expr)) {
         match self {
             Stmt::Expr(value)
@@ -489,6 +500,7 @@ impl Stmt {
         }
     }
 
+    /// Calls a function for the blocks which a statement contains.
     pub fn blocks<'a>(&'a self, action: &mut dyn FnMut(&'a Block)) {
         match self {
             Stmt::If(_, a, b) => {

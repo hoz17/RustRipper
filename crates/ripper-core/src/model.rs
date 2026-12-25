@@ -36,6 +36,7 @@ pub struct Draw {
     pub surface: Surface,
 }
 
+/// How a part of a mesh is drawn: the image and the color of its material.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Surface {
     pub image: Option<SurfaceImage>,

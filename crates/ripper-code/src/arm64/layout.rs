@@ -57,6 +57,7 @@ pub enum Passing {
     Address,
 }
 
+/// The places of the fields of a type.
 #[derive(Clone, Debug)]
 pub struct Layout {
     /// The size of a value, or the end of the fields of an object with its header
@@ -70,6 +71,7 @@ pub struct Layout {
 }
 
 impl Layout {
+    /// How a structure is given to a function: in registers or by its address.
     pub fn passing(&self) -> Passing {
         if let Some(leaves) = &self.leaves
             && let Some(Leaf { shape: Shape::Float(size), .. }) = leaves.first()
@@ -266,6 +268,7 @@ impl Program {
         None
     }
 
+    /// The static field at a distance from the start of the static fields.
     pub fn static_field_at(&self, of: &Type, offset: u32) -> Option<(u32, Arc<FieldRef>)> {
         self.find_field(&self.layout(of)?.statics, offset)
     }

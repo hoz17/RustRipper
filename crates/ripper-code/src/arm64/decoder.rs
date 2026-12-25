@@ -90,6 +90,7 @@ impl Condition {
         ALL[(number & 15) as usize]
     }
 
+    /// The condition which is true if this one is false.
     pub fn opposite(self) -> Self {
         use Condition::*;
         match self {
@@ -483,6 +484,7 @@ pub fn decode_all(code: &[u8], address: u64) -> Vec<Instruction> {
         .collect()
 }
 
+/// Decodes one instruction. Those which are not known become `Op::Unknown`, which is no error.
 pub fn decode(word: u32, address: u64) -> Op {
     let w = Word(word);
     let result = match w.bits(25, 4) {

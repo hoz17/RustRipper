@@ -16,6 +16,7 @@ use crate::source::{BodySource, is_generated, write_type};
 /// IL2CPP adds an assembly for itself.
 const GENERATED: &str = "__Generated";
 
+/// Creates the source files of a project when they are asked for.
 pub struct Sources {
     code: Arc<Code>,
     index: NameIndex,

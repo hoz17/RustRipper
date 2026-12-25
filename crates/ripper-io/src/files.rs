@@ -46,10 +46,12 @@ pub struct GameFile {
 }
 
 impl GameFile {
+    /// The name without the folders.
     pub fn name(&self) -> &str {
         self.path.rsplit('/').next().unwrap_or(&self.path)
     }
 
+    /// The whole content. Files in archives are decompressed.
     pub fn load(&self) -> Result<Bytes> {
         match &self.source {
             Source::Disk(path) => map_file(path),
@@ -103,6 +105,7 @@ pub fn single_file(path: &Path) -> Result<GameFile> {
     Ok(GameFile { path: name, size, source: Source::Disk(path.to_owned()) })
 }
 
+/// Whether data starts like a ZIP archive, which APK, XAPK, OBB and IPA files are.
 pub fn is_zip(data: &[u8]) -> bool {
     data.starts_with(b"PK\x03\x04")
 }

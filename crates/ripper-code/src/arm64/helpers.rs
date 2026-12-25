@@ -14,6 +14,7 @@ const MIN_VOTES: u32 = 3;
 type Votes = HashMap<u64, u32>;
 type Functions = HashSet<u64>;
 
+/// The addresses of the functions of IL2CPP, by what they do.
 #[derive(Clone, Debug, Default)]
 pub struct Helpers {
     /// Loads the values which a method needs
@@ -40,6 +41,7 @@ pub struct Helpers {
 }
 
 impl Helpers {
+    /// Whether a function throws the exception for null or for an index which is too large. C# has these checks without code.
     pub fn is_check_failure(&self, address: u64) -> bool {
         self.raise_null.contains(&address) || self.raise_range.contains(&address)
     }
@@ -153,6 +155,7 @@ fn top(votes: &Votes, exclude: &Functions) -> Functions {
     rest().max_by_key(|&(a, c)| (*c, *a)).filter(|(_, c)| **c >= MIN_VOTES && **c >= total / 2).map(|(a, _)| *a).into_iter().collect()
 }
 
+/// Finds the functions by how the methods of the game use them.
 pub fn find(program: &Program) -> Helpers {
     let methods: Vec<u64> = program.il2cpp.method_addresses.iter().copied().filter(|a| *a != 0).collect();
     // Methods of all assemblies, not only of the first ones

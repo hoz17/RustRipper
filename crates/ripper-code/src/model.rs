@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+/// The position of a type in `Code`.
 pub type TypeId = u32;
 
 /// All types of a game.
@@ -66,6 +67,7 @@ pub enum Type {
     FunctionPointer,
 }
 
+/// A type from an assembly which the game does not contain. Only its name is known.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct MissingType {
     pub assembly: Arc<str>,
@@ -76,6 +78,7 @@ pub struct MissingType {
     pub is_value: bool,
 }
 
+/// A class, structure, interface, enumeration or delegate.
 #[derive(Clone, Debug, Default)]
 pub struct TypeDef {
     pub assembly: u32,
@@ -237,6 +240,7 @@ pub enum Argument {
     Array(Option<Type>, Vec<Argument>),
 }
 
+/// The bits which describe types, as in ECMA-335.
 pub mod type_flags {
     pub const VISIBILITY: u32 = 7;
     pub const PUBLIC: u32 = 1;
@@ -255,6 +259,7 @@ pub mod type_flags {
     pub const SERIALIZABLE: u32 = 0x2000;
 }
 
+/// The bits which describe fields, as in ECMA-335.
 pub mod field_flags {
     pub const ACCESS: u16 = 7;
     pub const PUBLIC: u16 = 6;
@@ -264,6 +269,7 @@ pub mod field_flags {
     pub const NOT_SERIALIZED: u16 = 0x80;
 }
 
+/// The bits which describe methods, as in ECMA-335.
 pub mod method_flags {
     pub const ACCESS: u16 = 7;
     pub const PRIVATE: u16 = 1;
@@ -277,12 +283,14 @@ pub mod method_flags {
     pub const EXTERNAL: u16 = 0x2000;
 }
 
+/// The bits which describe parameters, as in ECMA-335.
 pub mod parameter_flags {
     pub const IN: u16 = 1;
     pub const OUT: u16 = 2;
     pub const OPTIONAL: u16 = 0x10;
 }
 
+/// The bits which describe type parameters, as in ECMA-335.
 pub mod generic_flags {
     pub const VARIANCE: u16 = 3;
     pub const COVARIANT: u16 = 1;
@@ -465,6 +473,7 @@ impl Code {
         }
     }
 
+    /// Whether this is the type with a name, no matter which type arguments it has.
     pub fn is(&self, of: &Type, namespace: &str, name: &str) -> bool {
         self.name_of(of) == Some((namespace, name))
     }

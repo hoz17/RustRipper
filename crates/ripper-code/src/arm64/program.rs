@@ -55,6 +55,7 @@ pub enum Usage {
     Text(Arc<str>),
 }
 
+/// The program of a game with what is known about its addresses. All methods share it.
 pub struct Program {
     pub code: Arc<Code>,
     pub il2cpp: Il2Cpp,
@@ -119,6 +120,7 @@ impl Program {
         il2cpp.binary.machine == crate::binary::Machine::Arm64 && il2cpp.metadata.format >= Format(27, 0)
     }
 
+    /// The method with a number in the metadata.
     pub fn method_id(&self, index: usize) -> Option<MethodId> {
         let owner = self.il2cpp.metadata.methods.get(index)?.declaring;
         let first = self.il2cpp.metadata.types.get(owner as usize)?.first_method;
@@ -362,6 +364,7 @@ impl Program {
         decode_all(&memory[..memory.len().min(count * 4)], address)
     }
 
+    /// The instruction at an address.
     pub fn op(&self, address: u64) -> Op {
         self.instructions(address, 1).first().map_or(Op::Unknown, |i| i.op)
     }

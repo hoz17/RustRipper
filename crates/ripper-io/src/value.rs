@@ -1,3 +1,5 @@
+//! The values of assets, which are read with a type tree and can be asked for by the names of the fields.
+
 use std::sync::Arc;
 
 use bytes::Bytes;
@@ -75,6 +77,7 @@ impl Value {
         }
     }
 
+    /// The direct field with a name, to change it.
     pub fn get_mut(&mut self, name: &str) -> Option<&mut Value> {
         match self {
             Value::Object(node, values) => node.children.iter().position(|c| &*c.name == name).and_then(|index| values.get_mut(index)),
@@ -87,6 +90,7 @@ impl Value {
         path.split('.').try_fold(self, |value, name| value.get(name))
     }
 
+    /// The value of an integer or truth value, or nothing for other values.
     pub fn as_i64(&self) -> Option<i64> {
         match self {
             Value::Bool(value) => Some((*value).into()),
@@ -96,6 +100,7 @@ impl Value {
         }
     }
 
+    /// The value of a number, also of an integer, or nothing for other values.
     pub fn as_f32(&self) -> Option<f32> {
         match self {
             Value::Float(value) => Some(*value),
@@ -126,6 +131,7 @@ impl Value {
         }
     }
 
+    /// The pairs of a map, or nothing for other values.
     pub fn entries(&self) -> &[(Value, Value)] {
         match self {
             Value::Map(_, entries) => entries,
@@ -133,6 +139,7 @@ impl Value {
         }
     }
 
+    /// The reference to another asset, if the value is one.
     pub fn as_pointer(&self) -> Option<Pointer> {
         Some(Pointer { file: self.get("m_FileID")?.as_i64()? as i32, path: self.get("m_PathID")?.as_i64()? })
     }
@@ -144,18 +151,22 @@ impl Value {
         self.path(path).unwrap_or(&NOTHING)
     }
 
+    /// The integer in a nested field, or zero if it is missing.
     pub fn int(&self, path: &str) -> i64 {
         self.path(path).and_then(Value::as_i64).unwrap_or_default()
     }
 
+    /// The number in a nested field, or zero if it is missing.
     pub fn float(&self, path: &str) -> f32 {
         self.path(path).and_then(Value::as_f32).unwrap_or_default()
     }
 
+    /// The text in a nested field, or an empty one if it is missing.
     pub fn str(&self, path: &str) -> &str {
         self.path(path).and_then(Value::as_str).unwrap_or_default()
     }
 
+    /// The reference in a nested field, or null if it is missing.
     pub fn pointer(&self, path: &str) -> Pointer {
         self.path(path).and_then(Value::as_pointer).unwrap_or_default()
     }

@@ -23,6 +23,7 @@ pub struct AssetId {
     pub object: u32,
 }
 
+/// A serialized file of the game with what is needed to follow references.
 pub struct AssetFile {
     pub name: String,
     /// Where the file is, for example the path of a bundle followed by the name in it.
@@ -41,6 +42,7 @@ pub trait ScriptTypes: Send + Sync {
     fn fields(&self, assembly: &str, namespace: &str, class: &str) -> Option<ScriptFields>;
 }
 
+/// The stored fields of a script.
 #[derive(Clone, Debug, Default)]
 pub struct ScriptFields {
     pub fields: Vec<Arc<TypeNode>>,
@@ -67,6 +69,7 @@ pub struct GameCode {
     pub binary: Option<(String, Bytes)>,
 }
 
+/// All serialized files of a game. Assets are read when they are needed, from several threads at once.
 pub struct Game {
     pub name: String,
     pub version: UnityVersion,
@@ -209,6 +212,7 @@ impl Game {
         self.script_names = scripts.into_iter().collect();
     }
 
+    /// Sets what knows the fields of scripts. Without it, only the fields of `MonoBehaviour` can be read.
     pub fn set_script_types(&mut self, types: Box<dyn ScriptTypes>) {
         self.script_types = Some(types);
     }
@@ -221,18 +225,22 @@ impl Game {
             .flat_map(|(file, content)| (0..content.content.objects.len() as u32).map(move |object| AssetId { file: file as u32, object }))
     }
 
+    /// The file with an asset.
     pub fn file(&self, id: AssetId) -> &AssetFile {
         &self.files[id.file as usize]
     }
 
+    /// The number of the class of an asset, see the module `class`.
     pub fn class_id(&self, id: AssetId) -> i32 {
         self.file(id).content.objects[id.object as usize].class_id
     }
 
+    /// The number of an asset in its file, which references use.
     pub fn path_id(&self, id: AssetId) -> i64 {
         self.file(id).content.objects[id.object as usize].path_id
     }
 
+    /// The name of a class. Unknown ones are called `Class` with their number.
     pub fn class_name(&self, class_id: i32) -> Arc<str> {
         TypeDatabase::get().class(class_id, self.version).map_or_else(|| format!("Class{class_id}").into(), |c| c.name.clone())
     }
@@ -249,6 +257,7 @@ impl Game {
         file.object_data(&file.objects[id.object as usize])
     }
 
+    /// The fields of an asset, from its file or else from the database. Those of scripts are not included.
     pub fn type_tree(&self, id: AssetId) -> Result<Arc<TypeNode>> {
         let file = &self.file(id).content;
         let object = &file.objects[id.object as usize];
@@ -320,6 +329,7 @@ impl Game {
         Some(AssetId { file: target, object })
     }
 
+    /// The name of the class which an asset of the type `MonoScript` stands for.
     pub fn script_name(&self, script: AssetId) -> Option<&ScriptName> {
         self.script_names.get(&script)
     }
@@ -351,10 +361,12 @@ impl Game {
 }
 
 impl AssetFile {
+    /// The index of the object with a number, or nothing if there is none.
     pub fn object_with_path_id(&self, path_id: i64) -> Option<u32> {
         self.objects.get(&path_id).copied()
     }
 
+    /// The file which another one means with an index, or nothing if the game does not contain it.
     pub fn external(&self, index: usize) -> Option<u32> {
         self.externals.get(index).copied().flatten()
     }

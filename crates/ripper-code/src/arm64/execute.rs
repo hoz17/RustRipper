@@ -243,6 +243,7 @@ impl Lifter<'_, '_> {
         Ok(None)
     }
 
+    /// The value of an operand, after its shift or extension.
     pub fn operand(&mut self, operand: Operand, wide: bool) -> Lift<Value> {
         Ok(match operand {
             Operand::Number(number) => Value::Number(number),
@@ -381,6 +382,7 @@ impl Lifter<'_, '_> {
         self.integer_from(&value, wide)
     }
 
+    /// A value as an expression with 32 or 64 bits.
     pub fn integer_from(&mut self, value: &Value, wide: bool) -> Lift<Expr> {
         let size = if wide { 8 } else { 4 };
         match value {
@@ -889,6 +891,7 @@ impl Lifter<'_, '_> {
         Ok(())
     }
 
+    /// One of two values. Only one of them is left if the result of the test is known.
     pub fn choose_test(&mut self, test: Test, a: Value, b: Value) -> Lift<Value> {
         match test {
             Test::Known(value) => Ok(if value { a } else { b }),
@@ -1456,6 +1459,7 @@ impl Lifter<'_, '_> {
         })
     }
 
+    /// The type for the result of a calculation with two types.
     pub fn common(&self, a: Type, b: Type) -> Option<Type> {
         self.merge_types(a, b)
     }

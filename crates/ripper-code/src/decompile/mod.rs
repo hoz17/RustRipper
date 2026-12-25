@@ -44,6 +44,7 @@ pub(crate) use rules::derives;
 /// The flag of types whose static fields can get their values at any time before they are used
 const BEFORE_FIELD_INIT: u32 = 0x10_0000;
 
+/// Creates the C# code of methods from .NET instructions or from ARM64 code.
 pub struct Decompiler {
     code: Arc<Code>,
     source: Source,

@@ -425,6 +425,7 @@ impl<'a> Scope<'a> {
     }
 }
 
+/// The keyword of C# for a simple type, such as `int`.
 pub fn keyword(primitive: Primitive) -> &'static str {
     match primitive {
         Primitive::Void => "void",

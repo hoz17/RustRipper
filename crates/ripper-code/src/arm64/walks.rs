@@ -39,6 +39,7 @@ pub fn is_distance(value: &Value) -> bool {
 }
 
 impl Lifter<'_, '_> {
+    /// Splits an address or number into its base, the distance from it, and an index with its factor.
     pub fn linear(&self, value: &Value) -> Option<Linear> {
         Some(match value {
             Value::Number(number) => (Value::ZERO, *number, None),

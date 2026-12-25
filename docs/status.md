@@ -1,0 +1,62 @@
+# Status
+
+State of 2026-12-25, version 0.0.1. Change this file together with the code.
+
+## What works
+
+| Part | State |
+|---|---|
+| Game folders, APK, XAPK, OBB, IPA, asset bundles | Works |
+| Textures, sprites, sounds, videos, fonts, texts | Works |
+| Meshes, prefabs, scenes, materials, other assets | Works |
+| Scripts of Mono games | Works, with few compile errors |
+| Scripts of IL2CPP games for ARM64 | Mostly readable, not free of errors |
+| Scripts of IL2CPP games for other processors | Only declarations |
+| Shaders | Only a skeleton with the properties |
+| Animation clips and controllers | Written as the game stores them, the Unity editor cannot use them yet |
+| Prefabs of user interfaces | Exported, but not shown in the 3D view |
+
+## Measurements
+
+Measured with one game of each kind, so other games can give other results.
+
+| | Mono, Unity 6000.3 | IL2CPP ARM64, Unity 6000.3 |
+|---|---|---|
+| Methods with code | 220 229 | 130 939 |
+| Read without gaps | 220 224 | 115 677 (88.3 %) |
+| The same for the code of the game itself | all | 7 251 of 7 444 (97.4 %) |
+| Compile errors | 195 in 6 171 files | 603 in 798 files of the game itself |
+
+About half of the 603 errors come from the assemblies used for the check, which do not have the correct content, and not from the scripts.
+
+"Without gaps" means that each instruction was understood. It does not mean that the C# code is right.
+
+Unity 2021.3 (IL2CPP, x64) was only tried for reading assets and declarations. Programs for iOS can be opened according to the format, but were not tested with a real game.
+
+## Known problems
+
+**Scripts of IL2CPP games**
+
+- Calls which the compiler removed are not always recognized. The code then uses private members, for example `List<T>._items` or `Bounds.m_Center`.
+- Private members of the game which are used by other classes are not made `internal`.
+- Divisions by constants are shown as multiplications with large numbers.
+- `float.IsNaN` and similar tests are shown as tests of bits.
+- Most vector instructions, which mainly mathematical libraries use, are missing.
+- Some `async` methods keep a part of the code of the compiler at the end.
+
+**Scripts of all games**
+
+- `switch` statements for texts can contain a call of `ComputeStringHash`, which is not in the project.
+- The keywords `__reftype` and `__arglist` are not supported. Five methods in the test game use them.
+
+**Export**
+
+- Lighting data and materials which come with Unity are not always connected to the ones of the editor.
+- `InternalsVisibleTo` is not written.
+
+## Next steps
+
+1. IL2CPP: the problems above, in the order of how many errors they cause, then unit tests for `arm64`
+2. Shaders: decompile the programs
+3. Animations: the format of the editor
+4. A preview for user interfaces

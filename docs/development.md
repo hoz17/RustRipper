@@ -1,0 +1,89 @@
+# Development
+
+## Build
+
+```
+cargo build --release
+```
+
+Use release builds for real games. Rust 1.100 is tested, older versions are not.
+
+### Windows without Visual Studio
+
+The toolchain `stable-x86_64-pc-windows-gnu` works without a C compiler, but the `dlltool` it needs may be missing. The `llvm-dlltool` of any LLVM can be used instead, for example the one in the Android NDK. Its import libraries only work with the linker of LLVM, which comes with Rust. Write this into `.cargo/config.toml`, which is not in git:
+
+```toml
+[target.x86_64-pc-windows-gnu]
+linker = "<toolchain>/lib/rustlib/x86_64-pc-windows-gnu/bin/gcc-ld/ld.lld.exe"
+rustflags = ["-Cdlltool=<llvm>/bin/llvm-dlltool.exe", "-Clinker-flavor=ld", "-Clink-self-contained=yes"]
+```
+
+With this file, do not use `cargo build --target …`: build scripts would then get the linker without the flags.
+
+## Before a commit
+
+```
+cargo fmt --all
+cargo test --release --workspace
+```
+
+The tests use small files which they create themselves. Changes to readers or to the decompiler must also be checked with real games, see below.
+
+The repository is public. Do not commit files, names or paths from games.
+
+## Examples
+
+The examples are tools for looking at a game: `cargo run --release -p <crate> --example <name> -- <arguments>`.
+
+| Crate | Example | Shows |
+|---|---|---|
+| `ripper-io` | `check` | Objects which do not match their types |
+| `ripper-core` | `summary` | What is in a game |
+| `ripper-core` | `show`, `tree` | The values of objects and the fields of classes |
+| `ripper-core` | `textures`, `sounds`, `meshes`, `models` | Converts all assets of a kind and reports errors |
+| `ripper-core` | `export` | Exports a project without scripts |
+| `ripper-code` | `decompile <game>` | How many methods can be read, and the reasons for the others |
+| `ripper-code` | `decompile <game> <Namespace.Type>…` | The C# code of types |
+| `ripper-code` | `types`, `scripts`, `script_fields` | The types of a game and the stored fields of its scripts |
+| `ripper-code` | `arm64 <game> [<address>/<count>]…` | What was found out about a native program, and its instructions at an address |
+
+Types in other types are written as `Outer/Inner`.
+
+### Variables for finding errors
+
+| Variable | Effect |
+|---|---|
+| `RIPPER_TRACE=1` | Prints each ARM64 instruction with its value |
+| `RIPPER_PADS=1` | Prints how `catch` and `finally` are found |
+| `RIPPER_INL=1` | Prints how removed calls are found |
+| `RIPPER_TARGETS=1` | `decompile` counts the unknown functions which are called |
+| `RIPPER_LIST=<file>` | `decompile` writes all methods into a file, each with `fine` or with the reason for its first gap |
+| `RUSTRIPPER_PICTURES` | Saves pictures of the window, see `screenshots.rs`. Needs the feature `screenshots`. |
+| `RUSTRIPPER_VIDEO=<file>` | The video for the test of the video viewer |
+
+They can print a lot, so give the name of a single type.
+
+## Check the decompiler
+
+The count of methods without gaps says nothing about whether the code is right. Use all of these:
+
+1. **Count.** `decompile <game>` before and after a change. The count of methods without gaps should not fall, and there must be no panic.
+2. **Compile.** Export the scripts and compile them with Roslyn against the assemblies of Unity. New kinds of errors show new mistakes.
+3. **Compare.** Compare the numbers and texts in the scripts with those of another tool, or with the original source code if you have it. This finds wrong constants, which neither of the other checks does.
+4. **Read.** Look at some methods whose original you know, above all at conditions and loops.
+
+## Style
+
+- Each module starts with `//!` and what it is for. Write comments about *why*, not about what the next line does.
+- Names of truth values begin with `is_`, `has_` and so on.
+- Errors are texts for the user, in lower case and without a period: `bail!("the texture has no data")`.
+- `unwrap` is only used where a failure is impossible. Games can contain anything.
+- Only add crates in pure Rust.
+
+## Release
+
+1. Set `version` in `Cargo.toml` and run `cargo update --workspace`.
+2. Run the tests, commit and push.
+3. Run `python tools/package.py`. It builds the programs without local paths in them and writes `target/package/RustRipper-<version>.zip` with the licenses of all crates.
+4. Unpack the file and try both programs with a game.
+5. Create the tag `<version>` and a release with the name `RustRipper-<version>`, and add the file.

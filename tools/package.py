@@ -16,7 +16,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 TARGET = "x86_64-pc-windows-gnu"
 OUTPUT = ROOT / "target" / "package"
 PROGRAMS = ["RustRipper.exe", "rustripper-cli.exe"]
-DOCUMENTS = ["README.md", "LICENSE.md", "THIRD_PARTY.md"]
+DOCUMENTS = ["README.md", "README.vi.md", "LICENSE.md", "THIRD_PARTY.md", *(f"docs/{file.name}" for file in sorted((ROOT / "docs").glob("*.md")))]
 LICENSE_NAME = re.compile(r"^(licen[sc]e|copying|notice|unlicense|copyright|ofl|ufl)", re.IGNORECASE)
 
 

@@ -37,6 +37,7 @@ pub struct Module {
     pub rgctxs: u64,
 }
 
+/// The table with the addresses of all functions. It has no symbol, so it is searched.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CodeRegistration {
     pub method_count: u64,
@@ -51,6 +52,7 @@ pub struct CodeRegistration {
     pub modules: u64,
 }
 
+/// The table with the addresses of all types and of the places of fields. It has no symbol, so it is searched.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct MetadataRegistration {
     pub generic_class_count: u64,
@@ -287,6 +289,7 @@ impl Il2Cpp {
         usize::try_from(index).ok().and_then(|i| self.types.get(i)).cloned().unwrap_or(Type::OBJECT)
     }
 
+    /// The number of the type whose description is at an address.
     pub fn type_index_at(&self, address: u64) -> Option<u32> {
         self.by_address.get(&address).copied()
     }

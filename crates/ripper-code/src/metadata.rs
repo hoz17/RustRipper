@@ -146,6 +146,7 @@ struct Widths {
     invoker: usize,
 }
 
+/// The content of the file. The order and size of its tables depend on the version.
 pub struct Metadata {
     pub format: Format,
     data: Bytes,
@@ -800,6 +801,7 @@ pub fn compressed_u32(reader: &mut Reader) -> Result<u32> {
     })
 }
 
+/// A signed number with 1 to 5 bytes, whose lowest bit is the sign.
 pub fn compressed_i32(reader: &mut Reader) -> Result<i32> {
     let value = compressed_u32(reader)?;
     if value == u32::MAX {

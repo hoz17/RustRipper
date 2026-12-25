@@ -433,6 +433,7 @@ fn compressed(reader: &mut Reader) -> Result<u32> {
     })
 }
 
+/// Reads the types in signatures, which are stored as compressed bytes.
 pub struct Signature<'a> {
     module: &'a Module,
     reader: Reader<'a>,
@@ -533,6 +534,7 @@ impl DotNet {
         Self { modules }
     }
 
+    /// All types of the assemblies in the form which is also used for IL2CPP.
     pub fn to_code(&mut self) -> Code {
         let mut code = Code::default();
         for (number, module) in self.modules.iter().enumerate() {

@@ -1,0 +1,95 @@
+# User guide
+
+A Vietnamese version of this guide is in [README.vi.md](../README.vi.md).
+
+## Open a game
+
+Drop the game on the window, choose it with **Open folder…** or **Open file…**, or give its path as an argument: `RustRipper.exe <path>`.
+
+| What | Notes |
+|---|---|
+| Game folder | The folder with the program of the game, or its `_Data` folder |
+| APK, XAPK, OBB, IPA | Need not be unpacked. Open the parts of a split game together. |
+| Asset bundles | Compressed with LZMA, LZ4, Zstandard, gzip or Brotli |
+| Files with assets | `.assets`, `level0`, `globalgamemanagers` and so on |
+
+If the scripts of a game cannot be read, for example because its `global-metadata.dat` is encrypted, the assets can be used anyway. The window shows the reason.
+
+## The window
+
+The left side shows the files of the Unity project that can be made from the game, as a tree. Folders which only contain one folder share a line, as on websites for git. The right side shows the selected file. Its content is only created when it is selected.
+
+| File | What is shown |
+|---|---|
+| Scripts, shaders, texts | Source code with colors and line numbers |
+| Textures, sprites | The image, with a choice of the color channels |
+| Sounds | The shape of the sound, with playback |
+| Videos | Playback (only on Windows, with the decoders of the system) |
+| Meshes, prefabs, scenes | A 3D view. Prefabs and scenes also have the tree of their objects. |
+| Other assets | The text which is written into the project |
+
+### Keys
+
+| Keys | Action |
+|---|---|
+| Ctrl+O | Open files |
+| Ctrl+Shift+O | Open a folder |
+| Ctrl+E | Export the whole project |
+| Ctrl+P | Go to file |
+| Alt+Left, Alt+Right | Previous and next file, also with the side buttons of the mouse |
+| Arrows, Page Up, Page Down, Home, End, Enter | Move in the tree |
+| Ctrl+F | Find in the file. Enter and Shift+Enter go to the next and the previous place, Esc closes the search. |
+| Ctrl+A, Ctrl+C | Select and copy lines |
+| Space | Play or pause a sound or video |
+
+**Images:** the wheel changes the size, dragging moves the image, a double click fits it into the window.
+**3D view:** drag to turn, drag with the right button to move, use the wheel to zoom.
+
+The top of the window has the switches for the language (English, Vietnamese) and for light or dark colors. The settings are in `%APPDATA%\RustRipper\settings.json`.
+
+## Export
+
+**Export…** writes the whole project. To write only a part of it, use the menu of the right mouse button on a file or folder in the tree. The export window also lets you leave out kinds of files.
+
+The folder gets the structure of a Unity project: `Assets`, `Packages` and `ProjectSettings`. Existing files with the same names are replaced, other files are kept.
+
+| Asset | Format |
+|---|---|
+| Textures | PNG |
+| Sprites | `.asset`, which refers to the texture |
+| Sounds | OGG, WAV or MP3, depending on how the game stores them |
+| Videos, fonts, texts | The original data |
+| Meshes, materials, prefabs, scenes, other assets | The text format of Unity |
+| Scripts | C# with an `.asmdef` file for each assembly |
+| Shaders | A skeleton with the properties, without the programs |
+
+### Command line
+
+```
+rustripper-cli list <game>...
+rustripper-cli show <game>... --file <path>
+rustripper-cli export <game>... --output <folder> [--only <text>]
+```
+
+`--only` writes the files whose paths contain the text. The paths are those which `list` prints.
+
+## Reading recovered code
+
+Scripts of Mono games come from .NET code and are close to the original. Scripts of IL2CPP games are recovered from ARM64 code, which contains less information:
+
+- `/* a value which is not known */ default(int)` is a place which could not be read. The rest of the method is real code. The comment has the reason.
+- `// The code is missing.` stands in methods without any code. This is the case for all methods of IL2CPP games for other processors than ARM64.
+- Names of local variables are made up, because games do not contain them.
+- Code which the compiler has put into other methods is shown there if it was not recognized. It can then use private members of other classes, which does not compile.
+
+**Code without such comments can still be wrong.** Compare it with the behavior of the game before you rely on it.
+
+## Problems
+
+| Problem | Reason |
+|---|---|
+| Windows warns at the first start | The program is not signed. |
+| "the metadata is encrypted or damaged" | The game protects its code. Only the assets can be read. |
+| "the game has no code which can be read" | The program or `global-metadata.dat` is missing. Split games have them in different APK files: open all of them. |
+| Objects look wrong in Unity | Only the skeleton of shaders is written, see [status.md](status.md). |
+| An exported project has compile errors | Expected for IL2CPP games at the moment, see [status.md](status.md). |

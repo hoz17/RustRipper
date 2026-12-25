@@ -36,6 +36,7 @@ struct Cursor {
 }
 
 impl Lifter<'_, '_> {
+    /// Runs a call: of a function of IL2CPP, of a method, or of a function without a name.
     pub fn call(&mut self, target: u64) -> Lift<Option<Exit>> {
         self.flush();
         self.wholes.clear();
@@ -215,6 +216,7 @@ impl Lifter<'_, '_> {
         variable
     }
 
+    /// Whether a variable has the exception of a handler.
     pub fn is_exception(&self, variable: VarId) -> bool {
         self.exceptions.values().any(|v| *v == variable)
     }
@@ -427,6 +429,7 @@ impl Lifter<'_, '_> {
         }
     }
 
+    /// The method in a slot of the table of virtual methods.
     pub fn find_virtual(&self, of: &Type, slot: u16) -> Lift<Arc<MethodRef>> {
         let code = self.context.code;
         let mut current = Some(of.clone());
@@ -443,6 +446,7 @@ impl Lifter<'_, '_> {
         Err(gap(&format!("the virtual method {slot} of {}", self.name_of(of))))
     }
 
+    /// The method in a slot of an interface.
     pub fn interface_method(&self, of: &Type, slot: u16) -> Lift<Arc<MethodRef>> {
         let id = self.context.code.definition(of).ok_or_else(|| gap("a method of an unknown interface"))?;
         let count = self.context.code.get(id).methods.len() as u32;

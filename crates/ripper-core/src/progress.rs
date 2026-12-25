@@ -1,3 +1,5 @@
+//! Tells the window or the command line how far the work is, and lets the user stop it.
+
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -16,16 +18,19 @@ struct State {
 }
 
 impl Progress {
+    /// Begins a step with a count of parts, or zero if the count is not known.
     pub fn start(&self, step: impl Into<String>, total: usize) {
         *self.0.step.lock().unwrap() = step.into();
         self.0.done.store(0, Ordering::Relaxed);
         self.0.total.store(total, Ordering::Relaxed);
     }
 
+    /// One more part of the step is done.
     pub fn advance(&self) {
         self.0.done.fetch_add(1, Ordering::Relaxed);
     }
 
+    /// Asks the work to stop. It ends with an error at the next check.
     pub fn cancel(&self) {
         self.0.cancelled.store(true, Ordering::Relaxed);
     }

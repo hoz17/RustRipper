@@ -1,0 +1,87 @@
+# Decompiler
+
+The crate `ripper-code` turns the code of a game into C#. Both kinds of games use the same steps after the first one:
+
+```mermaid
+flowchart LR
+    A[".NET assemblies"] -->|dotnet, il| S[stack]
+    S --> G[Graph]
+    B[global-metadata.dat and ARM64 program] -->|metadata, binary, il2cpp| L[arm64 lifter]
+    L --> G
+    G -->|decompile| T["Statements, ast"]
+    T -->|expression, source| C["C#"]
+```
+
+`model::Code` has the types and members of a game in one form, no matter where they come from. `ast` has the statements and expressions. A `Graph` contains *nodes*: statements which run one after the other, and where the method goes on after them.
+
+## From the graph to C#
+
+The order is in `Decompiler::read_block` and `Decompiler::decompile` (`decompile/mod.rs`).
+
+| Step | Module | What it does |
+|---|---|---|
+| 1 | `stack` or `arm64` | Creates the graph |
+| 2 | `machines`, `handlers` | Turns the classes for `async` and `yield` into methods again |
+| 3 | `inlined`, `library` | IL2CPP only: puts calls back for methods whose code the compiler copied |
+| 4 | `flow`, `split`, `switches` | Simplifies: removes helper variables, joins conditions, finds `switch` |
+| 5 | `structure` | Makes nested statements: `if`, loops, `try` |
+| 6 | `closures` | Puts lambda expressions and local functions back |
+| 7 | `access` | IL2CPP only: uses properties instead of private fields |
+| 8 | `polish` | Finds `foreach`, `using`, `lock`, `??`, texts with values and so on |
+| 9 | `rules`, `pins`, `types` | Adds conversions and whatever else C# demands |
+| 10 | `variables` | Chooses names and places the declarations |
+
+`names` and `source` then write the file, with the `using` lines it needs.
+
+**The order matters.** For example, awaits are only recognized after the calls of the awaiter are restored (step 3 also runs inside of step 2), and names must come last because all other steps can add variables.
+
+## IL2CPP
+
+Unity turns the .NET code into C++, and a compiler turns that into native code. What remains:
+
+- `global-metadata.dat` has all names, types, signatures and texts.
+- The program has the code, and tables with the addresses of methods and types. `il2cpp` finds these tables without symbols.
+
+### The lifter
+
+`arm64` runs the instructions of a method with values which are not known yet, and writes down what they do. A register does not contain a number but, for example, "the field `_items` of `this`" (`arm64::value::Value`).
+
+| Module | Task |
+|---|---|
+| `decoder` | Instructions as `Op` |
+| `blocks` | The parts of a function and the jumps between them |
+| `helpers` | Finds the functions of IL2CPP itself, such as the one that creates objects, by how methods use them |
+| `program`, `layout` | What addresses mean, and where fields are in the memory |
+| `lifter` | Runs the blocks and joins the values at their starts |
+| `execute`, `memory`, `calls`, `vectors`, `structs` | What instructions do |
+| `walks` | Loops which count addresses instead of indices |
+| `pads`, `regions` with `unwind` | `catch` and `finally`, from the tables for exceptions |
+| `splice` | Parts of methods which the compiler moved into functions of their own |
+| `cleanup` | Removes what is only there because of the registers |
+
+**Joins.** If two blocks lead to a third one with different values in a register, the register gets a variable there. Loops are the reason why this has to be repeated: the values at the end of a loop are only known after it was run. `lifter` runs all blocks until the values at their starts no longer change.
+
+**Attempts.** Some code is easier to read if a function is put into the method, or if a block gets a copy for each jump to it. `lift` notices this while it runs and starts again with a `FlowChange`.
+
+**Gaps.** A place which is not understood does not lose the method. The error is noted, the value becomes `Expr::Unknown`, and the code goes on. It is written as `/* reason */ default(T)`.
+
+**Generic code.** Reference types share one version of the code, which is compiled for `object`. Enumerations share the one for their number. Code which is shared by all types handles values by their address and is only read if no parameter or result depends on that.
+
+### Calls which the compiler removed
+
+Compilers copy short methods into their callers. The result would use private fields of other classes. `inlined` reverses this:
+
+1. It finds a private member of another class: the *anchor*.
+2. It takes the methods of that class which use the member, and lifts them too.
+3. It compares their code with the code around the anchor. Parameters stand for any value.
+4. If all of it fits, a call replaces the code. Each replacement must reduce the uses of the anchor, so this always comes to an end.
+
+`library` does the same for `List<T>.Add` and `List<T>.Clear`, whose code is changed too much for a comparison.
+
+## What can go wrong
+
+- **An instruction with a wrong meaning gives wrong code without a gap.** Once, large constants were wrong because one instruction shifted them twice. Compare numbers and texts with a reference after changes in `decoder` or `execute`.
+- **An exception handler which is not understood** makes a gap. It must never be left out silently.
+- **A wrong match in `inlined`** hides code. It is better to leave private members in the code than to accept a match which does not fit completely.
+
+Known limits are in [status.md](status.md), the tools for finding errors in [development.md](development.md).

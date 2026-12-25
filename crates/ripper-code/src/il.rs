@@ -11,6 +11,7 @@ use crate::model::*;
 
 /// Reads the code of methods.
 pub trait IlSource: Send + Sync {
+    /// The instructions of a method, or nothing if it has no body.
     fn read(&self, method: MethodId) -> Result<Option<IlBody>>;
     /// The data with which a field starts, for the values of arrays
     fn field_data(&self, field: &FieldRef) -> Option<Vec<u8>>;
@@ -32,6 +33,7 @@ impl IlSource for DotNetCode {
     }
 }
 
+/// The instructions of a method with its variables and exception handlers.
 #[derive(Clone, Debug, Default)]
 pub struct IlBody {
     pub instructions: Vec<Instruction>,
@@ -39,6 +41,7 @@ pub struct IlBody {
     pub regions: Vec<Region>,
 }
 
+/// An instruction and its position, which jumps refer to.
 #[derive(Clone, Debug)]
 pub struct Instruction {
     pub offset: u32,
@@ -398,6 +401,7 @@ pub fn definition_ref(code: &Code, owner: Type, id: MethodId, arguments: Vec<Typ
     }
 }
 
+/// A reference to a field of a type in the game.
 pub fn field_definition_ref(code: &Code, owner: Type, id: (TypeId, u32)) -> FieldRef {
     let field = &code.get(id.0).fields[id.1 as usize];
     FieldRef {

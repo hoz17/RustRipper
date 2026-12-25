@@ -39,8 +39,10 @@ pub const UNNAMED: &str = "a call of an unknown function";
 #[derive(Clone, Debug, PartialEq)]
 pub struct Gap(pub String);
 
+/// The result of an instruction, or why it could not be understood.
 pub type Lift<T> = Result<T, Gap>;
 
+/// A reason, which is written as a comment into the code.
 pub fn gap(text: &str) -> Gap {
     Gap(text.to_owned())
 }
@@ -151,6 +153,7 @@ pub struct Pending {
 /// The number of the start, which is not a block
 const START: usize = usize::MAX;
 
+/// Runs the blocks of one method until the values at their starts no longer change.
 pub struct Lifter<'a, 'c> {
     pub program: &'c Program,
     pub context: &'c mut Context<'a>,
@@ -197,6 +200,7 @@ pub struct Lifter<'a, 'c> {
     has_distances: bool,
 }
 
+/// The result for a method, which the decompiler works on like on the code of .NET.
 pub struct Lifted {
     pub graph: Graph,
     /// What could not be read, and where
@@ -900,6 +904,7 @@ impl<'a> Lifter<'a, '_> {
         })
     }
 
+    /// The type of a variable which gets values of two types.
     pub fn merge_types(&self, a: Type, b: Type) -> Option<Type> {
         if a == b {
             return Some(a);
@@ -929,6 +934,7 @@ impl<'a> Lifter<'a, '_> {
         })
     }
 
+    /// Whether a type is another one, or a class or interface below it.
     pub fn derives(&self, from: &Type, to: &Type) -> bool {
         *to == Type::OBJECT || crate::decompile::derives(self.context, from, to)
     }

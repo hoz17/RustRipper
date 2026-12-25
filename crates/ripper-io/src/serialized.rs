@@ -9,6 +9,7 @@ use crate::tpk::TypeDatabase;
 use crate::types::{FlatNode, TypeNode, build_tree};
 use crate::{Error, Reader, Result, UnityVersion, bail};
 
+/// A hash of 128 bits, which identifies the script or the fields of a type.
 pub type Hash128 = [u8; 16];
 
 const MONO_BEHAVIOUR: i32 = 114;
@@ -35,6 +36,7 @@ struct Subtrees {
     hashes: Vec<Hash128>,
 }
 
+/// Where an object is in a serialized file, and which type it has.
 #[derive(Clone, Debug)]
 pub struct ObjectInfo {
     pub path_id: i64,
@@ -65,6 +67,7 @@ pub struct ExternalFile {
     pub name: String,
 }
 
+/// A file with objects. The objects are only read when they are needed.
 #[derive(Clone, Debug)]
 pub struct SerializedFile {
     pub format: u32,
@@ -200,6 +203,7 @@ impl SerializedFile {
         }
     }
 
+    /// The type of an object, which has the type tree if the file contains one.
     pub fn object_type(&self, object: &ObjectInfo) -> Option<&SerializedType> {
         self.types.get(object.type_index?)
     }

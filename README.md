@@ -1,5 +1,7 @@
 # RustRipper
 
+**English** | [Tiếng Việt](README.vi.md)
+
 RustRipper opens Unity games, shows their files in the app, and exports them to a folder. It is written in Rust and has its own window, without a web page.
 
 > **Work in progress.** Recovered code can be wrong even where nothing is marked as missing.
@@ -27,21 +29,25 @@ The [releases](https://github.com/hoz17/RustRipper/releases) contain a zip file 
 
 ## Build
 
-Tested with Rust 1.100. No C compiler is needed.
-
 ```
 cargo build --release
 ```
 
-The app is `target/release/RustRipper`, the command line is `target/release/rustripper-cli`:
+Tested with Rust 1.100. No C compiler is needed. The app is `target/release/RustRipper`, the command line is `target/release/rustripper-cli`:
 
 ```
-rustripper-cli list <game>
-rustripper-cli show <game> --file <path>
-rustripper-cli export <game> --output <folder> [--only <text>]
+rustripper-cli export <game> --output <folder>
 ```
 
-`python tools/package.py` builds the zip file of a release. A release is named `RustRipper-<version>` and its tag is the version in `Cargo.toml`.
+## Documentation
+
+| File | Content |
+|---|---|
+| [docs/user-guide.md](docs/user-guide.md) | The window, its keys, the export and how to read recovered code |
+| [docs/status.md](docs/status.md) | What works, measurements, known problems, next steps |
+| [docs/architecture.md](docs/architecture.md) | The crates, the way of the data and the reasons for the design |
+| [docs/decompiler.md](docs/decompiler.md) | How .NET and ARM64 code becomes C# |
+| [docs/development.md](docs/development.md) | Building, tests, tools for finding errors, releases |
 
 ## License
 

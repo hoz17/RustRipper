@@ -404,6 +404,7 @@ pub fn restore_iterator(graph: &mut Graph, context: &mut Context, read: &mut dyn
         .any(|(n, r)| r && n.end.expression().is_some_and(|e| evaluate(e, 0, &HashMap::new()).is_none() && uses_state(e)))
 }
 
+/// Whether an expression reads the field with the state of the machine.
 pub fn uses_state(value: &Expr) -> bool {
     let mut result = false;
     value.visit(&mut |part| result |= state_field(part));

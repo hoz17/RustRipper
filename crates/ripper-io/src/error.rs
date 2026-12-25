@@ -1,9 +1,12 @@
+//! The error type of all crates: a text for the user, which can say in which file the problem is.
+
 use std::fmt;
 
 /// Why a file could not be read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Error(String);
 
+/// The result of everything that can fail while a game is read.
 pub type Result<T> = std::result::Result<T, Error>;
 
 impl Error {

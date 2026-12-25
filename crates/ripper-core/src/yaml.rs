@@ -8,6 +8,7 @@ use ripper_io::{Pointer, Value};
 /// Returns the text for a reference to an asset, such as `{fileID: 0}`. The second argument is the type of the field.
 pub type WritePointer<'a> = &'a dyn Fn(Pointer, &str) -> String;
 
+/// Writes objects in the text format of Unity. References become the numbers of files in the project.
 pub struct YamlWriter<'a> {
     pub text: String,
     pointer: WritePointer<'a>,
@@ -49,6 +50,7 @@ impl<'a> YamlWriter<'a> {
         }
     }
 
+    /// Writes a field and everything in it.
     pub fn field(&mut self, name: &str, value: &Value, indent: usize) {
         let _ = write!(self.text, "{:indent$}{name}:", "");
         self.value(value, indent, true);

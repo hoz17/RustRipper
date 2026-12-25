@@ -71,6 +71,7 @@ impl Lifter<'_, '_> {
         a == Root::Anything || b == Root::Anything || a == b
     }
 
+    /// Runs an instruction which reads the memory.
     pub fn load(&mut self, op: &Op) -> Lift<()> {
         let &Op::Load { size, signed, d, second, base, place } = op else { return Ok(()) };
         let (address, after) = self.address_of(base, place)?;
@@ -90,6 +91,7 @@ impl Lifter<'_, '_> {
         Ok(())
     }
 
+    /// Runs an instruction which writes the memory.
     pub fn store(&mut self, op: &Op) -> Lift<()> {
         let &Op::Store { size, d, second, base, place } = op else { return Ok(()) };
         let (address, after) = self.address_of(base, place)?;
@@ -483,6 +485,7 @@ impl Lifter<'_, '_> {
         Ok(Self::joined(parts, size))
     }
 
+    /// What a register contains after an entry of the metadata was loaded.
     pub fn usage_value(&self, usage: Usage) -> Value {
         match usage {
             Usage::Text(text) => Value::text(&text),

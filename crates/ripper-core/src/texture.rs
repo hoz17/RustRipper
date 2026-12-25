@@ -68,10 +68,12 @@ impl Image {
         result
     }
 
+    /// Whether there is a pixel which is not opaque.
     pub fn has_transparency(&self) -> bool {
         self.pixels.chunks_exact(4).any(|p| p[3] != 255)
     }
 
+    /// The image as a PNG file.
     pub fn to_png(&self) -> Result<Vec<u8>> {
         let mut result = Vec::new();
         let encoder = image::codecs::png::PngEncoder::new_with_quality(
@@ -462,6 +464,7 @@ pub fn streamed_data(game: &Game, value: &Value, inline: &str) -> Result<Bytes> 
     Ok(value.at(inline).as_bytes().cloned().unwrap_or_default())
 }
 
+/// All images of a texture: one, the six sides of a cubemap, or the layers of an array.
 pub fn decode_texture(game: &Game, value: &Value, class_id: i32, version: UnityVersion) -> Result<Vec<Image>> {
     let width = value.int("m_Width") as usize;
     let is_graphics_format = value.path("m_TextureFormat").is_none() && version >= UnityVersion::new(2019, 1, 0);

@@ -19,6 +19,7 @@ const ARGUMENTS: Registers = 0x1ff | 0xff << V0;
 /// The registers which functions do not have to keep
 const CHANGED: Registers = 0x4007_ffff | 0xffff_00ff << V0;
 
+/// Instructions which always run together.
 #[derive(Clone, Debug)]
 pub struct CodeBlock {
     /// The instructions from the first one up to the end
@@ -54,6 +55,7 @@ pub struct FlowChange {
     pub duplicated: Vec<u64>,
 }
 
+/// The code of a method, with the functions which were put into it, as connected blocks.
 pub struct Flow {
     pub code: Vec<Instruction>,
     pub blocks: Vec<CodeBlock>,
@@ -320,6 +322,7 @@ impl Flow {
         self.sites.iter().any(|s| s.call == address)
     }
 
+    /// The call for which an instruction was put into the method, or nothing if the instruction belongs to the method.
     pub fn site(&self, address: u64) -> Option<&Site> {
         let index = self.index_of(address).filter(|i| *i >= self.own)?;
         self.sites.iter().rev().find(|s| s.start <= index)

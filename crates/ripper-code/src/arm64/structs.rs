@@ -402,6 +402,7 @@ impl Lifter<'_, '_> {
         self.keep_as(value, of)
     }
 
+    /// Puts a value into a new variable of a type, so that it is only calculated once.
     pub fn keep_as(&mut self, value: Expr, of: Type) -> Expr {
         let variable = self.variable(of);
         self.definitions.insert(variable, value.clone());

@@ -64,6 +64,7 @@ impl Mesh {
     }
 }
 
+/// Reads a mesh. Its data can be in the asset, compressed, or in a separate resource file.
 pub fn read_mesh(game: &Game, id: AssetId) -> Result<Mesh> {
     let value = game.read(id)?;
     let vertices = streamed_data(game, &value, "m_VertexData.m_DataSize")?;

@@ -76,6 +76,7 @@ enum StoredKind {
     Reference,
 }
 
+/// Creates type trees for scripts from their code. Release builds do not store them.
 pub struct ScriptTypeFinder {
     code: Arc<Code>,
     version: UnityVersion,

@@ -1,3 +1,5 @@
+//! Type trees: the names, types and order of the fields of an asset.
+
 use std::fmt::Write;
 use std::sync::Arc;
 
@@ -79,6 +81,7 @@ impl TypeNode {
         }
     }
 
+    /// The direct field with a name.
     pub fn child(&self, name: &str) -> Option<&Arc<TypeNode>> {
         self.children.iter().find(|c| &*c.name == name)
     }
@@ -97,6 +100,7 @@ impl TypeNode {
             || matches!(self.kind, TypeKind::Array | TypeKind::Map | TypeKind::String) && self.children[0].meta & ALIGN != 0
     }
 
+    /// Whether the field refers to another asset.
     pub fn is_pointer(&self) -> bool {
         self.type_name.starts_with("PPtr<")
     }

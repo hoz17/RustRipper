@@ -10,6 +10,7 @@ use ripper_io::{Error, Result};
 use crate::progress::Progress;
 use crate::project::Project;
 
+/// What happened during an export.
 #[derive(Default)]
 pub struct Report {
     pub written: usize,

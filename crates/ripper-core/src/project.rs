@@ -16,6 +16,8 @@ use crate::texture::{Image, atlas_entry, combine, read_sprite, read_texture, str
 use crate::yaml::{YamlWriter, guid_text};
 use crate::{assemblies, audio, settings};
 
+/// The number with which files of a project refer to each other. It is calculated from the place of the asset in the game
+/// or from the name of the script, so it does not change between exports.
 pub type Guid = [u32; 4];
 
 /// What a file is, which decides how it is shown and written.
@@ -41,6 +43,7 @@ pub enum FileKind {
     Project,
 }
 
+/// A file of the project. It only says where the content comes from.
 #[derive(Clone, Debug)]
 pub struct ProjectFile {
     pub path: String,
@@ -66,11 +69,13 @@ pub struct Output {
 pub trait ScriptSources: Send + Sync {
     /// The paths below `Assets` of all source files, and the scripts in them if they are used by assets.
     fn files(&self) -> Vec<ScriptFile>;
+    /// The source code of a file.
     fn source(&self, file: &ScriptFile) -> Result<String>;
     /// Other files which the scripts need: the paths below `Assets` and their content.
     fn extra_files(&self) -> Vec<(String, String)>;
 }
 
+/// A source file and the script which it is named after.
 #[derive(Clone, Debug)]
 pub struct ScriptFile {
     pub path: String,
@@ -79,6 +84,7 @@ pub struct ScriptFile {
     pub class: String,
 }
 
+/// The project which can be made from a game. The window and the export use the same files.
 pub struct Project {
     pub game: Arc<Game>,
     pub files: Vec<ProjectFile>,
@@ -200,6 +206,7 @@ impl Project {
         Ok(image)
     }
 
+    /// The image of a sprite, which is cut out of its texture.
     pub fn sprite(&self, id: AssetId) -> Result<Image> {
         read_sprite(&self.game, id, &|texture| self.texture(texture))
     }
@@ -646,6 +653,7 @@ fn summarize(game: &Game, id: AssetId) -> Summary {
     result
 }
 
+/// The name of a shader as it is written in its source code, such as `Mobile/Diffuse`.
 pub fn shader_name(value: &Value) -> String {
     let name = value.str("m_ParsedForm.m_Name");
     if !name.is_empty() {

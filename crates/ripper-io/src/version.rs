@@ -1,3 +1,5 @@
+//! Versions of Unity, such as `2021.3.5f1`. Most formats depend on them.
+
 use std::fmt;
 use std::str::FromStr;
 
@@ -54,6 +56,7 @@ impl UnityVersion {
         self.major == 0
     }
 
+    /// Whether this is the version with these numbers or a newer one.
     pub fn at_least(&self, major: u16, minor: u16) -> bool {
         (self.major, self.minor) >= (major, minor)
     }

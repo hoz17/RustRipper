@@ -132,6 +132,7 @@ pub enum Test {
     Expr(Expr),
 }
 
+/// A value on the stack.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Slot {
     pub size: u32,
@@ -144,6 +145,7 @@ pub const COPY_DISTANCE: i64 = 1 << 32;
 /// Where the caller wants to have the result
 pub const RESULT: i64 = 1 << 39;
 
+/// What is known at one place of a function: the registers, the stack and the result of the last comparison.
 #[derive(Clone, Debug, PartialEq)]
 pub struct State {
     pub registers: Vec<Value>,

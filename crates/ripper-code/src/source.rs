@@ -10,6 +10,7 @@ use crate::names::{NameIndex, Scope, identifier, is_generated_name, own_paramete
 
 /// Creates the bodies of methods.
 pub trait BodySource: Send + Sync {
+    /// The code of all methods of a type.
     fn bodies(&self, of: TypeId) -> TypeBodies;
 }
 

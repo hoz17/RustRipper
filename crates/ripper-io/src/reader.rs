@@ -1,3 +1,5 @@
+//! Reads numbers and texts from bytes, in both byte orders. Reading behind the end is an error, not a panic.
+
 use crate::{Error, Result};
 
 /// Reads numbers and strings from a slice.
@@ -36,6 +38,7 @@ impl<'a> Reader<'a> {
         self.position
     }
 
+    /// Goes to a position from the start. A position behind the end is an error.
     pub fn seek(&mut self, position: usize) -> Result<()> {
         if position > self.data.len() {
             return Err(self.end_of_data(position - self.data.len()));
@@ -52,10 +55,12 @@ impl<'a> Reader<'a> {
         self.remaining() == 0
     }
 
+    /// The count of bytes up to the end.
     pub fn remaining(&self) -> usize {
         self.data.len() - self.position
     }
 
+    /// All bytes, not only the remaining ones.
     pub fn data(&self) -> &'a [u8] {
         self.data
     }
@@ -64,6 +69,7 @@ impl<'a> Reader<'a> {
         Error::new(format!("{missing} bytes are missing at offset {} of {}", self.position, self.data.len()))
     }
 
+    /// The next bytes, without a copy.
     pub fn bytes(&mut self, count: usize) -> Result<&'a [u8]> {
         let rest = &self.data[self.position..];
         if count > rest.len() {
@@ -73,6 +79,7 @@ impl<'a> Reader<'a> {
         Ok(&rest[..count])
     }
 
+    /// The next bytes as an array of a fixed size.
     pub fn array<const N: usize>(&mut self) -> Result<[u8; N]> {
         Ok(self.bytes(N)?.try_into().expect("the slice has this length"))
     }
