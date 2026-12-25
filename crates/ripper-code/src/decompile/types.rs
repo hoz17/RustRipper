@@ -117,6 +117,36 @@ pub fn negate(value: Expr) -> Expr {
     }
 }
 
+/// The lowest bit of a number which was calculated from conditions, as a condition itself.
+///
+/// Compilers calculate `a || !b` as `a | ~b` if only the lowest bit is used afterwards.
+pub fn lowest_bit(value: &Expr, is_condition: &dyn Fn(&Expr) -> bool) -> Option<Expr> {
+    if is_condition(value) {
+        return Some(value.clone());
+    }
+    match value {
+        Expr::Conditional(condition, yes, no) => match (yes.as_int()?, no.as_int()?) {
+            (1, 0) => Some((**condition).clone()),
+            (0, 1) => Some(negate((**condition).clone())),
+            _ => None,
+        },
+        Expr::Unary(UnaryOp::Complement, inner) => lowest_bit(inner, is_condition).map(negate),
+        Expr::Binary(op @ (BinaryOp::And | BinaryOp::Or), a, b) => {
+            let (x, y) = (lowest_bit(a, is_condition), lowest_bit(b, is_condition));
+            if x.is_none() && y.is_none() {
+                return None;
+            }
+            let test = |number: &Expr| {
+                let bit = Expr::Binary(BinaryOp::And, Box::new(number.clone()), Box::new(Expr::int(1)));
+                Expr::Binary(BinaryOp::NotEqual, Box::new(bit), Box::new(Expr::int(0)))
+            };
+            let op = if *op == BinaryOp::And { BinaryOp::AndAlso } else { BinaryOp::OrElse };
+            Some(Expr::Binary(op, Box::new(x.unwrap_or_else(|| test(a))), Box::new(y.unwrap_or_else(|| test(b)))))
+        }
+        _ => None,
+    }
+}
+
 /// The names of the methods of operators
 pub const OPERATORS: [(&str, BinaryOp); 16] = [
     ("op_Addition", BinaryOp::Add),
@@ -868,5 +898,32 @@ impl Context<'_> {
                 Expr::Cast(to_type, Box::new(value))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lowest_bits_are_conditions() {
+        let complement = |value: Expr| Expr::Unary(UnaryOp::Complement, Box::new(value));
+        let flag = || Expr::Variable(0);
+        let number = || Expr::Variable(1);
+        let as_number = |value: Expr| Expr::Conditional(Box::new(value), Box::new(Expr::int(1)), Box::new(Expr::int(0)));
+        let bit = |value: &Expr| lowest_bit(value, &|part| *part == Expr::Variable(0));
+        let or = |a: Expr, b: Expr| Expr::Binary(BinaryOp::Or, Box::new(a), Box::new(b));
+
+        assert_eq!(bit(&flag()), Some(flag()));
+        assert_eq!(bit(&number()), None);
+        assert_eq!(bit(&complement(as_number(flag()))), Some(negate(flag())));
+        assert_eq!(bit(&complement(number())), None);
+        let Some(Expr::Binary(BinaryOp::OrElse, a, b)) = bit(&or(number(), complement(as_number(flag())))) else {
+            panic!("not a condition");
+        };
+        assert!(matches!(*a, Expr::Binary(BinaryOp::NotEqual, ..)));
+        assert_eq!(*b, negate(flag()));
+        // The other bits of a number stay.
+        assert_eq!(bit(&Expr::Conditional(Box::new(flag()), Box::new(Expr::int(3)), Box::new(Expr::int(0)))), None);
     }
 }

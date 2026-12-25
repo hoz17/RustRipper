@@ -1,5 +1,7 @@
 //! Decodes the instructions of ARM64 processors which compilers use for C++ code.
 
+use super::blocks::Registers;
+
 /// 0 to 30 are the general registers, [`SP`] is the stack pointer, [`ZR`] is always zero and [`V0`] is the first of the
 /// registers for floating point numbers and vectors.
 pub type Reg = u8;
@@ -231,7 +233,8 @@ pub enum VectorOp {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Op {
     Nop,
-    Unknown,
+    /// An instruction which cannot be read, and the registers whose values it may change
+    Unknown(Registers),
     Alu {
         op: Alu,
         wide: bool,
@@ -484,7 +487,7 @@ pub fn decode_all(code: &[u8], address: u64) -> Vec<Instruction> {
         .collect()
 }
 
-/// Decodes one instruction. Those which are not known become `Op::Unknown`, which is no error.
+/// Decodes one instruction. Those which are not known become [`Op::Unknown`], which is no error.
 pub fn decode(word: u32, address: u64) -> Op {
     let w = Word(word);
     let result = match w.bits(25, 4) {
@@ -495,7 +498,7 @@ pub fn decode(word: u32, address: u64) -> Op {
         0b0111 | 0b1111 => w.floating(),
         _ => None,
     };
-    result.unwrap_or(Op::Unknown)
+    result.unwrap_or_else(|| Op::Unknown(w.changed()))
 }
 
 #[derive(Clone, Copy)]
@@ -516,6 +519,32 @@ impl Word {
 
     fn is(self, mask: u32, value: u32) -> bool {
         self.0 & mask == value
+    }
+
+    /// The registers which an instruction may change, without knowing the instruction.
+    /// Too many of them only cost readable code, but a missing one leads to wrong code.
+    fn changed(self) -> Registers {
+        let general = |low: u32| 1 << self.r(low);
+        let vector = |low: u32| 1 << self.v(low);
+        match self.bits(25, 4) {
+            0b1000 | 0b1001 | 0b0101 | 0b1101 => general(0),
+            // Only `mrs` and `sysl` have a result.
+            0b1010 | 0b1011 if self.is(0xffe0_0000, 0xd520_0000) => general(0),
+            // Several vectors
+            0b0110 | 0b1110 if self.is(0xbe00_0000, 0x0c00_0000) => {
+                let vectors = (0..4).map(|i| 1 << (V0 + (self.bits(0, 5) as Reg + i) % 32)).fold(0, |a, b: Registers| a | b);
+                let base = if self.bit(23) { 1 << self.sp(5) } else { 0 };
+                if self.bit(22) { vectors | base } else { base }
+            }
+            0b0110 | 0b1110 => vector(0) | vector(10),
+            0b0100 | 0b1100 => general(0) | general(10) | general(16),
+            0b0111 | 0b1111 => {
+                let is_move = self.is(0xbfe0_ec00, 0x0e00_2c00);
+                let is_conversion = self.is(0x5f20_fc00, 0x1e20_0000) || self.is(0x5f20_0000, 0x1e00_0000);
+                vector(0) | if is_move || is_conversion { general(0) } else { 0 }
+            }
+            _ => 0,
+        }
     }
 
     /// A register where 31 is always zero
@@ -1106,6 +1135,11 @@ mod tests {
         assert_eq!(at(0x54ffffe1), Op::BranchIf(Condition::NotEqual, 0xffc));
         // fmov s0, #1.0; fcmp s0, #0.0
         assert_eq!(at(0x1e2e1000), Op::FpSet { double: false, d: V0, value: 1.0 });
+        // `faddp v0.2d, v1.2d, v2.2d`, `mrs x3, …`, `swp x1, x2, [x3]` and `ld2 { v31, v0 }, [x5], …`
+        assert_eq!(at(0x6e62_d420), Op::Unknown(1 << V0));
+        assert_eq!(at(0xd538_0003), Op::Unknown(1 << 3));
+        assert_eq!(at(0xf821_8062), Op::Unknown(1 << 2 | 1 << 1 | 1 << 0));
+        assert_eq!(at(0x4cdf_88bf), Op::Unknown(1 << (V0 + 31) | 0b111 << V0 | 1 << 5));
         assert_eq!(at(0x1e202008), Op::FpCompare { double: false, n: V0, m: None });
         // fmadd s0, s1, s2, s3
         let sum = |a, b| Op::Fp3 { double: false, negative_product: a, negative_sum: b, d: V0, n: V0 + 1, m: V0 + 2, a: V0 + 3 };

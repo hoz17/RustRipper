@@ -38,7 +38,7 @@ fn body(program: &Program, address: u64) -> Option<Vec<Instruction>> {
         while index < code.len() && !std::mem::replace(&mut seen[index], true) {
             count += 1;
             match code[index].op {
-                Op::Unknown => return None,
+                Op::Unknown(_) => return None,
                 Op::Branch(target) | Op::BranchIf(Condition::Always, target) => {
                     open.extend(place(target));
                     break;

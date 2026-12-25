@@ -264,7 +264,7 @@ impl Flow {
                 Op::BranchIf(..) | Op::BranchZero { .. } | Op::BranchBit { .. } | Op::BranchTo(_) | Op::CallTo(_) | Op::Return => {
                     return Err(error);
                 }
-                Op::Unknown => return Err(error),
+                Op::Unknown(_) => return Err(error),
                 op => {
                     let changed = changed(&op);
                     registers.retain(|r, _| changed >> r & 1 == 0);

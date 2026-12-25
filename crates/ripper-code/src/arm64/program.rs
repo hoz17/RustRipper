@@ -366,7 +366,7 @@ impl Program {
 
     /// The instruction at an address.
     pub fn op(&self, address: u64) -> Op {
-        self.instructions(address, 1).first().map_or(Op::Unknown, |i| i.op)
+        self.instructions(address, 1).first().map_or(Op::Unknown(0), |i| i.op)
     }
 
     /// The start of all methods

@@ -85,7 +85,7 @@ pub fn read(op: &Op, results: Registers) -> Registers {
     };
     let at = |place: &Place| if let Place::Index(m) = place { operand(m) } else { 0 };
     match op {
-        Op::Nop | Op::Unknown | Op::Set { .. } | Op::Address { .. } | Op::ThreadPointer(_) => 0,
+        Op::Nop | Op::Unknown(_) | Op::Set { .. } | Op::Address { .. } | Op::ThreadPointer(_) => 0,
         Op::FpSet { .. } | Op::FpZero(_) | Op::Branch(_) | Op::BranchIf(..) => 0,
         Op::Alu { n, m, .. } => bit(*n) | operand(m),
         Op::SetPart { d, .. } => bit(*d),
@@ -130,6 +130,7 @@ pub fn changed(op: &Op) -> Registers {
     match op {
         Op::Load { second: Some(second), .. } if *second != ZR => result |= 1 << second,
         Op::Call(_) | Op::CallTo(_) => return CHANGED,
+        Op::Unknown(registers) => return *registers,
         _ => {}
     }
     if let Op::Load { base, place: Place::Before(_) | Place::After(_), .. }
@@ -180,7 +181,7 @@ impl Program {
                 let place = |target: u64| target.checked_sub(function).map(|d| (d / 4) as usize).filter(|i| *i < code.len());
                 index += 1;
                 match *op {
-                    Op::Unknown | Op::BranchTo(_) | Op::CallTo(_) => return true,
+                    Op::Unknown(_) | Op::BranchTo(_) | Op::CallTo(_) => return true,
                     Op::Return => break,
                     Op::Call(target) => {
                         let count = if helpers.is_check_failure(target) {
@@ -237,7 +238,7 @@ impl Program {
             match instruction.op {
                 Op::Call(target) if helpers.raise.contains(&target) => return true,
                 Op::Call(_) => has_call = true,
-                Op::Unknown => return has_call,
+                Op::Unknown(_) => return has_call,
                 ref op if is_entry(op) => return has_call,
                 ref op if is_jump(op) => return false,
                 _ => {}

@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::stack::{End, Graph, HandlerKind, Node, NodeId, is_pure, uses_variable};
-use super::types::{Context, is_bool, negate};
+use super::types::{Context, is_bool, lowest_bit, negate};
 use crate::ast::*;
 use crate::model::*;
 
@@ -326,6 +326,11 @@ pub fn simplify_expression(context: &Context, value: &mut Expr) {
                 && (x.as_i64().is_some() && y.as_i64().is_some() || x == &Constant::Null && y == &Constant::Null)
             {
                 Expr::bool((x.as_i64() == y.as_i64()) == (op == BinaryOp::Equal))
+            } else if let Expr::Binary(BinaryOp::And, number, mask) = &*a
+                && (mask.as_int(), b.as_int()) == (Some(1), Some(0))
+                && let Some(condition) = lowest_bit(number, &|part| is_bool(&context.type_of(part)))
+            {
+                if op == BinaryOp::NotEqual { condition } else { negate(condition) }
             } else if matches!(*a, Expr::Delegate(..) | Expr::New(..)) && *b == Expr::NULL {
                 Expr::bool(op == BinaryOp::NotEqual)
             } else if b.as_int().is_some() && is_bool(&context.type_of(&a))

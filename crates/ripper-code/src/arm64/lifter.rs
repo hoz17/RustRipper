@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
-use super::blocks::{CodeBlock, Failure, Flow, FlowChange, Registers, read};
+use super::blocks::{CodeBlock, Failure, Flow, FlowChange, Registers, changed, read};
 use super::decoder::*;
 use super::helpers::written;
 use super::layout::{Passing, Shape};
@@ -1195,12 +1195,22 @@ impl<'a> Lifter<'a, '_> {
                 self.mixed.insert(self.flow.code[self.flow.blocks[*block].start].address);
             }
         }
-        if let Some(register) = written(op) {
-            self.state.set(register, Value::None);
+        if !matches!(op, Op::Call(_) | Op::CallTo(_)) {
+            let changed = changed(op);
+            for register in (0..Registers::BITS as Reg).filter(|r| *r != SP && changed >> r & 1 != 0) {
+                self.state.set(register, Value::None);
+            }
+        }
+        match op {
+            Op::Alu { flags: true, .. } | Op::FpCompare { .. } | Op::CompareIf { .. } | Op::FpCompareIf { .. } => {
+                self.state.flags = Flags::None;
+            }
+            // Only instructions for general registers set flags.
+            Op::Unknown(registers) if registers >> V0 == 0 => self.state.flags = Flags::None,
+            _ => {}
         }
         let text: Arc<str> = reason.into();
         match op {
-            Op::Load { second: Some(second), .. } => self.state.set(*second, Value::None),
             Op::BranchIf(..) | Op::BranchZero { .. } | Op::BranchBit { .. } => {
                 let targets = &self.flow.blocks[self.block].targets;
                 let condition = Expr::Unknown(text, Type::Primitive(Primitive::Bool), Vec::new());

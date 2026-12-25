@@ -602,9 +602,17 @@ impl Matcher<'_, '_> {
     fn unify_parts(&self, known: &mut Match, own: &Expr, other: &Expr) -> bool {
         use Expr::*;
         match (own, other) {
-            (Field(a, f), Field(b, g)) => f.id == g.id && f.name == g.name && self.unify_option(known, a.as_deref(), b.as_deref()),
+            // `Service<A>.Value` is not `Service<B>.Value`, so the type arguments must be the same too.
+            (Field(a, f), Field(b, g)) => {
+                f.id == g.id && f.name == g.name && f.owner == g.owner && self.unify_option(known, a.as_deref(), b.as_deref())
+            }
             (Property(a, f, x) | Call(a, f, x), Property(b, g, y) | Call(b, g, y)) => {
-                f.id == g.id && f.name == g.name && self.unify_option(known, a.as_deref(), b.as_deref()) && self.unify_all(known, x, y)
+                f.id == g.id
+                    && f.name == g.name
+                    && f.owner == g.owner
+                    && f.arguments == g.arguments
+                    && self.unify_option(known, a.as_deref(), b.as_deref())
+                    && self.unify_all(known, x, y)
             }
             (Invoke(a, _, x), Invoke(b, _, y)) | (Element(a, x), Element(b, y)) => self.unify(known, a, b) && self.unify_all(known, x, y),
             (New(f, x, i), New(g, y, j)) => {

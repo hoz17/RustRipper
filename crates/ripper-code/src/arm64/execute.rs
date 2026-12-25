@@ -10,7 +10,7 @@ use super::value::*;
 use super::walks::is_distance;
 use crate::ast::*;
 use crate::decompile::flow::conditional;
-use crate::decompile::types::{is_bool, is_float, negate};
+use crate::decompile::types::{is_bool, is_float, lowest_bit, negate};
 use crate::model::*;
 
 const INT: Type = Type::Primitive(Primitive::I32);
@@ -75,7 +75,7 @@ impl Lifter<'_, '_> {
                 return self.catch(of.clone(), is_zero).map(Some);
             }
             Op::Nop => {}
-            Op::Unknown => return Err(gap("an unknown instruction")),
+            Op::Unknown(_) => return Err(gap("an unknown instruction")),
             Op::Set { d, value } => self.state.set(d, Value::Number(value)),
             Op::Address { d, value } => self.state.set(d, Value::Number(value as i64)),
             Op::SetPart { wide, d, value, shift } => {
@@ -569,9 +569,14 @@ impl Lifter<'_, '_> {
             }
         }
         if let (Alu::And, Value::Number(1), Value::Expr(value)) = (op, b, a)
-            && is_bool(&self.context.type_of(value))
+            && let Some(condition) = self.lowest_bit(value)
         {
-            return Ok(a.clone());
+            return Ok(Value::Expr(condition));
+        }
+        if let (Alu::Clear, Value::Number(1), Value::Expr(value)) = (op, a, b)
+            && let Some(condition) = self.lowest_bit(value)
+        {
+            return Ok(Value::Expr(negate(condition)));
         }
         let (x, y) = (self.integer_from(a, wide)?, self.integer_from(b, wide)?);
         let both_bool = is_bool(&self.context.type_of(&x)) && is_bool(&self.context.type_of(&y));
@@ -586,7 +591,7 @@ impl Lifter<'_, '_> {
             Alu::Or => context.binary(BinaryOp::Or, false, x, y),
             Alu::Xor if is_bool(&context.type_of(&x)) && *b == Value::Number(1) => negate(x),
             Alu::Xor => context.binary(BinaryOp::Xor, false, x, y),
-            Alu::OrNot if a.is_zero() => Expr::Unary(UnaryOp::Complement, Box::new(y)),
+            Alu::OrNot if a.is_zero() => complement(context.convert(y, if wide { Primitive::I64 } else { Primitive::I32 }, false)),
             Alu::Clear | Alu::OrNot | Alu::XorNot => {
                 let op = match op {
                     Alu::Clear => BinaryOp::And,
@@ -598,7 +603,7 @@ impl Lifter<'_, '_> {
                 } else {
                     let y = match y {
                         Expr::Constant(ref c) if c.as_i64().is_some() => number(!c.as_i64().unwrap_or(0), wide),
-                        y => Expr::Unary(UnaryOp::Complement, Box::new(y)),
+                        y => complement(context.convert(y, if wide { Primitive::I64 } else { Primitive::I32 }, false)),
                     };
                     context.binary(op, false, x, y)
                 }
@@ -1182,10 +1187,9 @@ impl Lifter<'_, '_> {
             other => other.clone(),
         };
         if let Value::Expr(inner) = &inner
-            && is_bool(&self.context.type_of(inner))
-            && bit % 8 == 0
+            && let Some(condition) = self.lowest_bit(inner).filter(|_| bit == 0 || bit % 8 == 0 && is_bool(&self.context.type_of(inner)))
         {
-            return Ok(make(inner.clone()));
+            return Ok(make(condition));
         }
         if let Value::Number(inner) = inner {
             return Ok(Test::Known((inner >> (bit % 8) & 1 != 0) == is_set));
@@ -1195,6 +1199,10 @@ impl Lifter<'_, '_> {
         let value = self.context.binary(BinaryOp::And, false, value, mask);
         let op = if is_set { BinaryOp::NotEqual } else { BinaryOp::Equal };
         Ok(Test::Expr(self.context.binary(op, false, value, number(0, bit > 31))))
+    }
+
+    fn lowest_bit(&self, value: &Expr) -> Option<Expr> {
+        lowest_bit(value, &|part| is_bool(&self.context.type_of(part)))
     }
 
     fn jump(&mut self, target: u64) -> Lift<Option<Exit>> {
@@ -1463,6 +1471,10 @@ impl Lifter<'_, '_> {
     pub fn common(&self, a: Type, b: Type) -> Option<Type> {
         self.merge_types(a, b)
     }
+}
+
+fn complement(value: Expr) -> Expr {
+    Expr::Unary(UnaryOp::Complement, Box::new(value))
 }
 
 /// Values which can be written several times instead of using a variable
