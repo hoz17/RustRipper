@@ -1,0 +1,44 @@
+# RustRipper
+
+RustRipper opens Unity games, shows their files in the app, and exports them to a folder. It is written in Rust and has its own window, without a web page.
+
+> **Work in progress.** Recovered code can be wrong even where nothing is marked as missing.
+
+## What works
+
+- Open a game folder, an APK, or asset bundles.
+- Browse the files in a tree like the one of a git repository.
+- View code, textures and sprites, audio clips, videos, 3D models and prefabs in the app.
+- Export everything, or a selection, to a folder.
+- Decompile C# scripts:
+  - **Mono games:** from the assemblies.
+  - **IL2CPP games:** from the ARM64 program. Parts which cannot be read become comments, the rest of the method stays.
+
+## What is missing
+
+- Shaders are only written as a skeleton.
+- Animation clips and controllers are not in the format of the Unity editor yet.
+- IL2CPP games for other processors than ARM64 only get declarations without method bodies.
+- The app is only tested on Windows.
+
+## Build
+
+Tested with Rust 1.100. No C compiler is needed.
+
+```
+cargo build --release
+```
+
+The app is `target/release/RustRipper`, the command line is `target/release/rustripper-cli`:
+
+```
+rustripper-cli list <game>
+rustripper-cli show <game> --file <path>
+rustripper-cli export <game> --output <folder> [--only <text>]
+```
+
+## License
+
+GPL v3, see [LICENSE.md](LICENSE.md). RustRipper is a port of [AssetRipper](https://github.com/AssetRipper/AssetRipper) and is not affiliated with it. Notices for other projects are in [THIRD_PARTY.md](THIRD_PARTY.md).
+
+Only use RustRipper with games whose files you are allowed to read.

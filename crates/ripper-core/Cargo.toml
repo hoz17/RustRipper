@@ -1,0 +1,16 @@
+[package]
+name = "ripper-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
+glam.workspace = true
+half = "2.7.1"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "tga", "bmp"] }
+rayon.workspace = true
+ripper-io.workspace = true
+serde_json.workspace = true
+texture2ddecoder = "0.1.2"

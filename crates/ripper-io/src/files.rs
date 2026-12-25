@@ -1,0 +1,202 @@
+//! The files of a game, which can be in folders, archives such as APK files, or memory.
+
+use std::fs::File;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use bytes::Bytes;
+use memmap2::Mmap;
+
+use crate::{Error, Result};
+
+/// Opens a file without reading all of it.
+pub fn map_file(path: &Path) -> Result<Bytes> {
+    let open = || -> std::io::Result<Bytes> {
+        let file = File::open(path)?;
+        if file.metadata()?.len() == 0 {
+            return Ok(Bytes::new());
+        }
+        // SAFETY: the data is only read. If another program shortens the file meanwhile, the access fails, which is accepted for game files.
+        let map = unsafe { Mmap::map(&file)? };
+        Ok(Bytes::from_owner(map))
+    };
+    open().map_err(|e| Error::from(e).within(path.display()))
+}
+
+#[derive(Clone)]
+enum Source {
+    Disk(PathBuf),
+    /// The offset of the compressed data and its size.
+    Zip {
+        archive: Bytes,
+        start: usize,
+        compressed_size: usize,
+        size: usize,
+        is_compressed: bool,
+    },
+}
+
+/// A file which is only loaded if it is needed.
+#[derive(Clone)]
+pub struct GameFile {
+    /// The path relative to the folder or archive, with `/` between the names.
+    pub path: String,
+    pub size: u64,
+    source: Source,
+}
+
+impl GameFile {
+    pub fn name(&self) -> &str {
+        self.path.rsplit('/').next().unwrap_or(&self.path)
+    }
+
+    pub fn load(&self) -> Result<Bytes> {
+        match &self.source {
+            Source::Disk(path) => map_file(path),
+            Source::Zip { archive, start, compressed_size, size, is_compressed } => {
+                let data = archive.slice(*start..start + compressed_size);
+                if !is_compressed {
+                    return Ok(data);
+                }
+                let mut result = Vec::with_capacity(*size);
+                std::io::Read::read_to_end(&mut flate2::read::DeflateDecoder::new(&data[..]), &mut result)
+                    .map_err(|e| Error::from(e).within(&self.path))?;
+                Ok(result.into())
+            }
+        }
+    }
+
+    /// The path of the file, if it is not in an archive.
+    pub fn disk_path(&self) -> Option<&Path> {
+        match &self.source {
+            Source::Disk(path) => Some(path),
+            Source::Zip { .. } => None,
+        }
+    }
+}
+
+/// All files of a folder and its subfolders.
+pub fn list_folder(root: &Path) -> Result<Vec<GameFile>> {
+    fn list(folder: &Path, prefix: &str, files: &mut Vec<GameFile>) -> std::io::Result<()> {
+        let mut entries = std::fs::read_dir(folder)?.collect::<std::io::Result<Vec<_>>>()?;
+        entries.sort_by_key(std::fs::DirEntry::file_name);
+        for entry in entries {
+            let path = format!("{prefix}{}", entry.file_name().to_string_lossy());
+            let metadata = entry.metadata()?;
+            if metadata.is_dir() {
+                list(&entry.path(), &format!("{path}/"), files)?;
+            } else if metadata.is_file() {
+                files.push(GameFile { path, size: metadata.len(), source: Source::Disk(entry.path()) });
+            }
+        }
+        Ok(())
+    }
+    let mut files = Vec::new();
+    list(root, "", &mut files).map_err(|e| Error::from(e).within(root.display()))?;
+    Ok(files)
+}
+
+/// A single file.
+pub fn single_file(path: &Path) -> Result<GameFile> {
+    let size = std::fs::metadata(path).map_err(|e| Error::from(e).within(path.display()))?.len();
+    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    Ok(GameFile { path: name, size, source: Source::Disk(path.to_owned()) })
+}
+
+pub fn is_zip(data: &[u8]) -> bool {
+    data.starts_with(b"PK\x03\x04")
+}
+
+/// The files of a ZIP archive, such as an APK, XAPK, OBB or IPA file.
+pub fn list_zip(archive: &Bytes) -> Result<Vec<GameFile>> {
+    let error = |e: zip::result::ZipError| Error::new(format!("ZIP: {e}"));
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(archive.clone())).map_err(error)?;
+    let mut files = Vec::with_capacity(zip.len());
+    for index in 0..zip.len() {
+        let entry = zip.by_index_raw(index).map_err(error)?;
+        if entry.is_dir() || entry.encrypted() {
+            continue;
+        }
+        let is_compressed = match entry.compression() {
+            zip::CompressionMethod::Stored => false,
+            zip::CompressionMethod::Deflated => true,
+            _ => continue,
+        };
+        let Some(start) = entry.data_start() else {
+            continue;
+        };
+        let (start, compressed_size) = (start as usize, entry.compressed_size() as usize);
+        if start.saturating_add(compressed_size) > archive.len() {
+            continue;
+        }
+        let path = entry.name().map_err(error)?.replace('\\', "/");
+        let size = entry.size();
+        files.push(GameFile {
+            path,
+            size,
+            source: Source::Zip { archive: archive.clone(), start, compressed_size, size: size as usize, is_compressed },
+        });
+    }
+    Ok(files)
+}
+
+/// Unity splits large files of Android games into parts with names like `data.unity3d.split0`.
+/// Returns the files with the parts replaced by one entry for each complete file.
+pub fn group_split_files(files: Vec<GameFile>) -> Vec<(String, Vec<GameFile>)> {
+    let mut result: Vec<(String, Vec<GameFile>)> = Vec::new();
+    let mut groups: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for file in files {
+        let whole = file
+            .path
+            .rfind(".split")
+            .filter(|&i| file.path.len() > i + 6 && file.path[i + 6..].bytes().all(|b| b.is_ascii_digit()))
+            .map(|i| file.path[..i].to_owned());
+        match whole {
+            Some(name) => match groups.get(&name) {
+                Some(&index) => result[index].1.push(file),
+                None => {
+                    groups.insert(name.clone(), result.len());
+                    result.push((name, vec![file]));
+                }
+            },
+            None => result.push((file.path.clone(), vec![file])),
+        }
+    }
+    for (_, parts) in &mut result {
+        parts.sort_by_key(|p| p.path.rsplit_once(".split").and_then(|(_, n)| n.parse::<u32>().ok()));
+    }
+    result
+}
+
+/// Loads a file which can consist of several parts.
+pub fn load_parts(parts: &[GameFile]) -> Result<Bytes> {
+    if let [file] = parts {
+        return file.load();
+    }
+    let mut result = Vec::with_capacity(parts.iter().map(|p| p.size as usize).sum());
+    for part in parts {
+        result.extend_from_slice(&part.load()?);
+    }
+    Ok(result.into())
+}
+
+/// Shares the list of files between threads.
+pub type FileList = Arc<Vec<GameFile>>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file(path: &str) -> GameFile {
+        GameFile { path: path.into(), size: 0, source: Source::Disk(path.into()) }
+    }
+
+    #[test]
+    fn parts_are_sorted_by_number() {
+        let files = ["a.split10", "a.split2", "b", "a.split1", "c.splitter"].map(file).into();
+        let groups = group_split_files(files);
+        assert_eq!(groups.len(), 3);
+        assert_eq!(groups[0].0, "a");
+        assert_eq!(groups[0].1.iter().map(|p| p.path.as_str()).collect::<Vec<_>>(), ["a.split1", "a.split2", "a.split10"]);
+    }
+}

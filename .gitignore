@@ -1,0 +1,5 @@
+/target
+/.cargo
+/.codegraph
+/.mcp.json.local
+*.log

@@ -1,0 +1,728 @@
+//! Methods with `yield` and `await` are turned into classes by the compiler. Here they become methods again.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use super::flow::{assignment, is_variable, variable_assignment};
+use super::stack::{End, Graph, Handler, HandlerKind, Node, NodeId};
+use super::types::Context;
+use crate::ast::*;
+use crate::model::*;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Machine {
+    Iterator,
+    Async,
+}
+
+/// A method which only creates and starts another object
+pub struct Creation {
+    pub kind: Machine,
+    pub machine: Type,
+    /// The first values of the fields
+    pub values: HashMap<Arc<str>, Expr>,
+}
+
+fn is_state(name: &str) -> bool {
+    matches!(name, "<>1__state" | "$PC" | "$state")
+}
+
+fn is_current(name: &str) -> bool {
+    matches!(name, "<>2__current" | "$current")
+}
+
+/// Whether a type was made from a method with `yield` or `await`
+fn machine_kind(code: &Code, of: &Type) -> Option<Machine> {
+    let id = code.definition(of)?;
+    let definition = code.get(id);
+    if !definition.name.starts_with('<') || !definition.methods.iter().any(|m| m.name.ends_with("MoveNext")) {
+        return None;
+    }
+    let has = |name: &str| definition.interfaces.iter().any(|i| code.name_of(i).is_some_and(|n| n.1 == name));
+    if has("IAsyncStateMachine") {
+        Some(Machine::Async)
+    } else if has("IEnumerator") {
+        Some(Machine::Iterator)
+    } else {
+        None
+    }
+}
+
+/// Finds out whether a method only creates a state machine.
+pub fn find_creation(context: &Context, graph: &Graph) -> Option<Creation> {
+    let code = context.code;
+    let mut result: Option<Creation> = None;
+    let mut values = HashMap::new();
+    let mut is_started = false;
+    let mut is_simple = true;
+    let mut machine_variable = None;
+    let is_reachable = graph.is_reachable();
+    for (node, _) in graph.nodes.iter().zip(is_reachable).filter(|(_, r)| *r) {
+        is_simple &= matches!(node.end, End::Jump(_) | End::Return(_));
+        let mut visit = |value: &Expr| {
+            value.visit(&mut |part| match part {
+                Expr::New(method, _, _) => {
+                    if let Some(kind @ Machine::Iterator) = machine_kind(code, &method.owner) {
+                        result = Some(Creation { kind, machine: method.owner.clone(), values: HashMap::new() });
+                        is_started = true;
+                    }
+                }
+                Expr::Assign(None, target, value) => {
+                    if let Expr::Field(Some(object), field) = &**target
+                        && machine_kind(code, &context.type_of(object)).is_some()
+                    {
+                        values.insert(field.name.clone(), (**value).clone());
+                    }
+                }
+                // The compiler also uses a copy of the builder.
+                Expr::Call(Some(_), method, arguments)
+                    if &*method.name == "Start"
+                        && let [Expr::AddressOf(machine)] = &arguments[..]
+                        && let Expr::Variable(variable) = **machine
+                        && let of = context.variable_type(variable)
+                        && machine_kind(code, &of) == Some(Machine::Async) =>
+                {
+                    result = Some(Creation { kind: Machine::Async, machine: of, values: HashMap::new() });
+                    is_started = true;
+                    machine_variable = Some(variable);
+                }
+                Expr::Call(Some(builder), method, _) if &*method.name == "Start" => {
+                    if let Expr::Field(Some(object), field) = &**builder
+                        && field.name.contains("builder")
+                        && let of = context.type_of(object)
+                        && machine_kind(code, &of) == Some(Machine::Async)
+                    {
+                        result = Some(Creation { kind: Machine::Async, machine: of, values: HashMap::new() });
+                        is_started = true;
+                    }
+                }
+                _ => {}
+            });
+        };
+        node.statements.iter().for_each(|s| s.expressions(&mut visit));
+        if let Some(value) = node.end.expression() {
+            visit(value);
+        }
+    }
+    if !is_started || !is_simple {
+        return None;
+    }
+    // All fields can be set at once.
+    for statement in graph.nodes.iter().flat_map(|n| &n.statements) {
+        if let Some((variable, Expr::New(_, _, members))) = variable_assignment(statement)
+            && Some(variable) == machine_variable
+        {
+            for member in members {
+                if let Initializer::Member(name, value) = member {
+                    values.entry(name.clone()).or_insert_with(|| value.clone());
+                }
+            }
+        }
+    }
+    let mut result = result?;
+    // Methods which return an `IEnumerable` have the parameters in special fields.
+    result.values = values
+        .into_iter()
+        .map(|(name, value)| match name.strip_prefix("<>3__") {
+            Some(name) => (name.into(), value),
+            None => match name.strip_prefix("<$>") {
+                Some(name) => (name.into(), value),
+                None => (name, value),
+            },
+        })
+        .collect();
+    Some(result)
+}
+
+/// The name in the original code of a variable which became a field
+pub fn original_name(field: &str) -> &str {
+    match field.strip_prefix('<').and_then(|rest| rest.split_once('>')) {
+        Some((name, _)) => name,
+        None if field.starts_with("CS$") => "",
+        None => field,
+    }
+}
+
+fn is_wrapper(field: &str) -> bool {
+    field.starts_with("<>7__wrap") || field.starts_with("<>s__") || field.starts_with("$locvar") || field.starts_with("<>u__")
+}
+
+/// Turns the fields of a state machine into variables.
+pub struct Fields<'a> {
+    machine: Option<TypeId>,
+    values: &'a HashMap<Arc<str>, Expr>,
+    variables: HashMap<Arc<str>, VarId>,
+}
+
+impl<'a> Fields<'a> {
+    pub fn new(context: &Context, machine: &Type, values: &'a HashMap<Arc<str>, Expr>) -> Self {
+        Self { machine: context.code.definition(machine), values, variables: HashMap::new() }
+    }
+
+    pub fn replace(&mut self, context: &mut Context, graph: &mut Graph) {
+        let code = context.code;
+        graph.expressions_mut(&mut |value| {
+            value.transform(&mut |part| {
+                let Expr::Field(Some(target), field) = part else { return };
+                if **target != Expr::This
+                    || code.definition(&field.owner) != self.machine
+                    || is_state(&field.name)
+                    || is_current(&field.name)
+                {
+                    return;
+                }
+                let name = &*field.name;
+                if matches!(name, "<>4__this" | "$this" | "<>f__this") {
+                    *part = Expr::This;
+                    return;
+                }
+                if let Some(value @ Expr::Variable(_)) = self.values.get(name) {
+                    *part = value.clone();
+                    return;
+                }
+                if name.contains("builder") {
+                    return;
+                }
+                let variable = *self.variables.entry(field.name.clone()).or_insert_with(|| {
+                    let name = original_name(name).to_owned();
+                    context.variables.push(Variable {
+                        is_temporary: name.is_empty(),
+                        name,
+                        var_type: field.field_type.clone(),
+                        reference: ReferenceKind::Ref,
+                    });
+                    context.variables.len() as VarId - 1
+                });
+                *part = Expr::Variable(variable);
+            });
+        });
+        // These are only cleared so that the memory can be used again.
+        let wrappers: Vec<VarId> = self.variables.iter().filter(|(name, _)| is_wrapper(name)).map(|(_, v)| *v).collect();
+        for node in &mut graph.nodes {
+            node.statements.retain(|s| match super::flow::variable_assignment(s) {
+                Some((variable, Expr::Default(_) | Expr::Constant(Constant::Null))) => !wrappers.contains(&variable),
+                _ => true,
+            });
+        }
+        for variable in wrappers {
+            context.variables[variable as usize].is_temporary = false;
+        }
+    }
+}
+
+fn state_field(value: &Expr) -> bool {
+    matches!(value, Expr::Field(Some(target), field) if **target == Expr::This && is_state(&field.name))
+}
+
+/// The number which a statement writes to the state
+fn state_change(statement: &Stmt) -> Option<i64> {
+    match statement {
+        Stmt::Expr(Expr::Assign(None, target, value)) if state_field(target) => value.as_int(),
+        _ => None,
+    }
+}
+
+/// The value of an expression if the state is known
+fn evaluate(value: &Expr, state: i64, known: &HashMap<VarId, i64>) -> Option<i64> {
+    evaluate_with(value, &|part| match part {
+        _ if state_field(part) => Some(state),
+        Expr::Variable(variable) => known.get(variable).copied(),
+        _ => None,
+    })
+}
+
+/// Calculates an expression if the values of its parts are known.
+pub fn evaluate_with(value: &Expr, lookup: &dyn Fn(&Expr) -> Option<i64>) -> Option<i64> {
+    match value {
+        Expr::Constant(_) => value.as_int(),
+        Expr::Cast(_, inner) => evaluate_with(inner, lookup),
+        Expr::Unary(UnaryOp::Not, inner) => evaluate_with(inner, lookup).map(|v| i64::from(v == 0)),
+        Expr::Binary(op, a, b) => {
+            let a = evaluate_with(a, lookup)?;
+            // The second value is not needed if the first one decides.
+            match (op, a) {
+                (BinaryOp::AndAlso, 0) => return Some(0),
+                (BinaryOp::OrElse, 1) => return Some(1),
+                _ => {}
+            }
+            let b = evaluate_with(b, lookup)?;
+            Some(match op {
+                BinaryOp::Add => a.wrapping_add(b),
+                BinaryOp::Subtract => a.wrapping_sub(b),
+                BinaryOp::Equal => (a == b).into(),
+                BinaryOp::NotEqual => (a != b).into(),
+                BinaryOp::Less => (a < b).into(),
+                BinaryOp::LessOrEqual => (a <= b).into(),
+                BinaryOp::Greater => (a > b).into(),
+                BinaryOp::GreaterOrEqual => (a >= b).into(),
+                BinaryOp::AndAlso | BinaryOp::OrElse => b,
+                _ => return None,
+            })
+        }
+        _ => lookup(value),
+    }
+}
+
+/// The nodes through which the code goes from the start for a state, up to the first one which does something else
+fn follow(graph: &Graph, state: i64) -> Vec<NodeId> {
+    let mut known = HashMap::new();
+    let mut path = vec![0];
+    for _ in 0..graph.nodes.len() {
+        let index = path[path.len() - 1];
+        let node = &graph.nodes[index];
+        for (position, statement) in node.statements.iter().enumerate() {
+            match super::flow::variable_assignment(statement) {
+                Some((variable, value)) => {
+                    if let Some(number) = evaluate(value, state, &known) {
+                        known.insert(variable, number);
+                    }
+                }
+                None if state_change(statement).is_some() || position > 0 || index != 0 => return path,
+                None => {}
+            }
+        }
+        let next = match &node.end {
+            End::Jump(next) => *next,
+            End::Branch(condition, yes, no) => match evaluate(condition, state, &known) {
+                Some(0) => *no,
+                Some(_) => *yes,
+                None => break,
+            },
+            End::Switch(value, cases, other) => match evaluate(value, state, &known) {
+                Some(number) => cases.iter().find(|(label, _)| label.as_int() == Some(number)).map_or(*other, |c| c.1),
+                None => break,
+            },
+            End::Try(body, _) => *body,
+            _ => break,
+        };
+        if path.contains(&next) {
+            break;
+        }
+        path.push(next);
+    }
+    path
+}
+
+/// Removes a `try` statement, but not what is in it.
+fn unwrap_try(graph: &mut Graph, index: NodeId) {
+    let End::Try(body, _) = graph.nodes[index].end else { return };
+    let (inner, outer) = (graph.nodes[body].scope, graph.nodes[index].scope);
+    graph.nodes[index].end = End::Jump(body);
+    graph.nodes.iter_mut().filter(|n| n.scope == inner).for_each(|n| n.scope = outer);
+    graph.scopes.iter_mut().filter(|s| **s == inner).for_each(|s| *s = outer);
+}
+
+/// Splits a node in front of a statement. Returns the new node with the rest.
+fn split_node(graph: &mut Graph, index: NodeId, position: usize) -> NodeId {
+    let new = graph.nodes.len();
+    let node = &mut graph.nodes[index];
+    let statements = node.statements.split_off(position);
+    let end = std::mem::replace(&mut node.end, End::Jump(new));
+    let (offset, scope) = (node.offset, node.scope);
+    graph.nodes.push(Node { statements, end, offset, scope });
+    new
+}
+
+/// The method which contains the code of a `finally` block
+fn finally_method(statement: &Stmt) -> Option<&Arc<MethodRef>> {
+    match statement {
+        Stmt::Expr(Expr::Call(Some(target), method, _)) if **target == Expr::This => {
+            (method.name.starts_with("<>m__Finally") || method.name.starts_with("<>__Finally")).then_some(method)
+        }
+        _ => None,
+    }
+}
+
+/// Turns the code of `MoveNext` back into a method with `yield return`. The function gives the code of other methods of the class.
+pub fn restore_iterator(graph: &mut Graph, context: &mut Context, read: &mut dyn FnMut(&mut Context, &MethodRef) -> Option<Graph>) -> bool {
+    // Exceptions only stop the iterator.
+    for index in 0..graph.nodes.len() {
+        if let End::Try(_, handlers) = &graph.nodes[index].end
+            && matches!(handlers.as_slice(), [Handler { kind: HandlerKind::Fault, .. }])
+        {
+            unwrap_try(graph, index);
+        }
+    }
+    let first = follow(graph, 0);
+    let mut resumes = Vec::new();
+    for (index, node) in graph.nodes.iter().enumerate() {
+        let End::Return(Some(value)) = &node.end else { continue };
+        if value.as_int() != Some(1) {
+            continue;
+        }
+        let Some(state) = node.statements.iter().rev().find_map(state_change) else { continue };
+        if state > 0 {
+            let path = follow(graph, state);
+            resumes.push((index, path[path.len() - 1]));
+        }
+    }
+    let count = resumes.len();
+    for (index, target) in resumes {
+        let node = &mut graph.nodes[index];
+        node.end = End::Jump(target);
+        let position = node.statements.iter().rposition(|s| {
+            matches!(s, Stmt::Expr(Expr::Assign(None, target, _))
+            if matches!(&**target, Expr::Field(Some(o), f) if **o == Expr::This && is_current(&f.name)))
+        });
+        let Some(position) = position else { return false };
+        if let Stmt::Expr(Expr::Assign(_, _, value)) = std::mem::replace(&mut node.statements[position], Stmt::YieldBreak) {
+            node.statements[position] = Stmt::YieldReturn(*value);
+        }
+    }
+    for pair in first.windows(2) {
+        graph.nodes[pair[0]].end = End::Jump(pair[1]);
+    }
+    let is_reachable = graph.is_reachable();
+    for (node, is_reachable) in graph.nodes.iter_mut().zip(is_reachable) {
+        if let End::Return(Some(value)) = &node.end {
+            // Anything else than a constant cannot be a part of an iterator.
+            if !is_reachable {
+                node.end = End::Return(None);
+                continue;
+            }
+            if value.as_int() != Some(0) {
+                if value.as_int() == Some(1) {
+                    continue;
+                }
+                return false;
+            }
+            node.end = End::Return(None);
+        }
+    }
+    restore_finally(graph, context, read);
+    // What is left of the state is not needed.
+    for node in &mut graph.nodes {
+        node.statements
+            .retain(|s| state_change(s).is_none() && !matches!(super::flow::variable_assignment(s), Some((_, v)) if state_field(v)));
+    }
+    let _ = count;
+    let is_reachable = graph.is_reachable();
+    !graph
+        .nodes
+        .iter()
+        .zip(is_reachable)
+        .any(|(n, r)| r && n.end.expression().is_some_and(|e| evaluate(e, 0, &HashMap::new()).is_none() && uses_state(e)))
+}
+
+pub fn uses_state(value: &Expr) -> bool {
+    let mut result = false;
+    value.visit(&mut |part| result |= state_field(part));
+    result
+}
+
+/// Puts `finally` blocks back which are in separate methods.
+fn restore_finally(graph: &mut Graph, context: &mut Context, read: &mut dyn FnMut(&mut Context, &MethodRef) -> Option<Graph>) {
+    let mut methods: Vec<Arc<MethodRef>> = Vec::new();
+    for node in &graph.nodes {
+        for method in node.statements.iter().filter_map(finally_method) {
+            if !methods.iter().any(|m| m.name == method.name) {
+                methods.push(method.clone());
+            }
+        }
+    }
+    let number = |m: &MethodRef| m.name.trim_start_matches(|c: char| !c.is_ascii_digit()).parse::<i64>().unwrap_or(0);
+    methods.sort_by_key(|m| number(m));
+    for method in methods {
+        let state = -2 - number(&method);
+        let is_reachable = graph.is_reachable();
+        let start = (0..graph.nodes.len()).filter(|&n| is_reachable[n]).find_map(|n| {
+            // After `yield return` the state is set again.
+            let position = graph.nodes[n].statements.iter().position(|s| state_change(s) == Some(state))?;
+            let is_resumed = graph.nodes.iter().any(|other| matches!(other.statements.last(), Some(Stmt::Expr(_)) if false)
+                || matches!(other.end, End::Jump(t) if t == n && position == 0 && other.statements.iter().any(|s| matches!(s, Stmt::YieldReturn(_)))
+                    && other.statements.iter().rev().find_map(state_change).is_some_and(|s| s > 0)));
+            (!is_resumed).then_some((n, position))
+        });
+        let Some((index, position)) = start else { continue };
+        let Some(code) = read(context, &method) else { continue };
+        let outer = graph.nodes[index].scope;
+        let body = split_node(graph, index, position);
+        // The ends of the protected part
+        let mut members = vec![body];
+        let mut place = 0;
+        let scope = graph.scopes.len();
+        graph.scopes.push(outer);
+        while place < members.len() {
+            let member = members[place];
+            place += 1;
+            let end = graph.nodes[member].statements.iter().position(|s| finally_method(s).is_some_and(|m| m.name == method.name));
+            if let Some(end) = end {
+                split_node(graph, member, end + 1);
+                graph.nodes[member].statements.pop();
+            } else {
+                for target in graph.nodes[member].end.targets() {
+                    if !members.contains(&target) {
+                        members.push(target);
+                    }
+                }
+            }
+        }
+        for member in members {
+            if graph.nodes[member].scope == outer {
+                graph.nodes[member].scope = scope;
+            }
+        }
+        // Inner statements were not found yet, so there are no other scopes to change.
+        let handler_scope = graph.scopes.len();
+        graph.scopes.push(outer);
+        let first = graph.nodes.len();
+        let scopes: Vec<usize> = code
+            .scopes
+            .iter()
+            .enumerate()
+            .map(|(i, &parent)| {
+                if i == 0 {
+                    handler_scope
+                } else {
+                    graph.scopes.push(parent);
+                    graph.scopes.len() - 1
+                }
+            })
+            .collect();
+        for &new in scopes.iter().skip(1) {
+            graph.scopes[new] = scopes[graph.scopes[new]];
+        }
+        for mut node in code.nodes {
+            node.end.targets_mut().into_iter().for_each(|t| *t += first);
+            node.scope = scopes[node.scope];
+            if let End::Return(_) = node.end {
+                node.end = End::EndFinally;
+            }
+            graph.nodes.push(node);
+        }
+        graph.nodes[index].end = End::Try(body, vec![Handler { start: first, kind: HandlerKind::Finally }]);
+    }
+}
+
+/// The name and the arguments of a method of the object which runs the task. Native code often uses a copy of it.
+fn builder_call<'e>(context: &Context, value: &'e Expr) -> Option<(&'e str, &'e [Expr])> {
+    match value {
+        Expr::Call(Some(target), method, arguments) => match &**target {
+            Expr::Field(Some(object), field) if **object == Expr::This && field.name.contains("builder") => Some((&method.name, arguments)),
+            Expr::Variable(_) if context.code.name_of(&method.owner).is_some_and(|n| n.1.contains("MethodBuilder")) => {
+                Some((&method.name, arguments))
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Whether a type is the state machine of an asynchronous method
+pub fn is_async(code: &Code, of: &Type) -> bool {
+    matches!(machine_kind(code, of), Some(Machine::Async))
+}
+
+/// The variables with the state
+fn state_variables(nodes: &[Node]) -> Vec<VarId> {
+    let mut states = Vec::new();
+    for node in nodes {
+        for statement in &node.statements {
+            if let Some((variable, value)) = super::flow::variable_assignment(statement)
+                && state_field(value)
+            {
+                states.push(variable);
+            }
+        }
+    }
+    states
+}
+
+/// Removes the ways on which an asynchronous method goes on after a pause.
+pub fn assume_first_state(nodes: &mut [Node]) {
+    let states = state_variables(nodes);
+    for node in nodes {
+        let value = |value: &Expr| {
+            evaluate_with(value, &|part| match part {
+                Expr::Variable(variable) if states.contains(variable) => Some(-1),
+                part => state_field(part).then_some(-1),
+            })
+        };
+        let next = match &node.end {
+            // The tests for the types of exceptions are constants here.
+            End::Branch(Expr::Constant(_), ..) => None,
+            End::Branch(condition, yes, no) => value(condition).map(|v| if v == 0 { *no } else { *yes }),
+            End::Switch(number, cases, other) => {
+                value(number).map(|v| cases.iter().find(|(label, _)| label.as_int() == Some(v)).map_or(*other, |c| c.1))
+            }
+            _ => None,
+        };
+        if let Some(next) = next {
+            node.end = End::Jump(next);
+        }
+    }
+}
+
+/// Whether something is done with the object which runs the task. Only the code of the compiler does that.
+fn uses_builder(node: &Node) -> bool {
+    let mut result = false;
+    let mut look = |value: &Expr| {
+        value.visit(&mut |part| {
+            result |= matches!(part, Expr::Field(Some(target), field) if **target == Expr::This && field.name.ends_with("__builder"));
+        });
+    };
+    node.statements.iter().for_each(|s| s.expressions(&mut look));
+    node.end.expression().into_iter().for_each(&mut look);
+    result
+}
+
+/// Removes the states of an asynchronous method, so that it goes on as if there was nothing to wait for.
+pub fn restore_async(context: &Context, graph: &mut Graph) {
+    // All nodes which run when the method goes on after a pause can no longer be reached if the state is always the first one.
+    assume_first_state(&mut graph.nodes);
+    let states = state_variables(&graph.nodes);
+    for node in &mut graph.nodes {
+        node.statements.retain(|s| {
+            state_change(s).is_none()
+                && !matches!(s, Stmt::Expr(Expr::Assign(None, target, _)) if state_field(target))
+                && !super::flow::variable_assignment(s).is_some_and(|(v, _)| states.contains(&v))
+        });
+    }
+    graph.expressions_mut(&mut |value| {
+        value.transform(&mut |part| {
+            if state_field(part) || matches!(part, Expr::Variable(v) if states.contains(v)) {
+                *part = Expr::int(-1);
+            }
+        });
+    });
+    let calls = |node: &Node, name: &str| {
+        node.statements.iter().any(|s| matches!(s, Stmt::Expr(value) if builder_call(context, value).is_some_and(|(n, _)| n == name)))
+    };
+    // The statement around everything passes exceptions on.
+    for index in 0..graph.nodes.len() {
+        let End::Try(_, handlers) = &graph.nodes[index].end else { continue };
+        let is_outermost = handlers.iter().any(|handler| {
+            let mut open = vec![handler.start];
+            let mut seen = vec![handler.start];
+            let mut result = false;
+            while let Some(node) = open.pop() {
+                result |= calls(&graph.nodes[node], "SetException") || uses_builder(&graph.nodes[node]);
+                for target in graph.nodes[node].end.targets() {
+                    if !seen.contains(&target) && graph.nodes[target].scope == graph.nodes[handler.start].scope {
+                        seen.push(target);
+                        open.push(target);
+                    }
+                }
+            }
+            result
+        });
+        if is_outermost {
+            unwrap_try(graph, index);
+        }
+    }
+}
+
+/// Turns the result of the task into the result of the method.
+pub fn restore_result(context: &Context, graph: &mut Graph) {
+    for node in &mut graph.nodes {
+        let position = node
+            .statements
+            .iter()
+            .position(|s| matches!(s, Stmt::Expr(value) if builder_call(context, value).is_some_and(|(n, _)| n == "SetResult")));
+        if let Some(position) = position {
+            let result = match &node.statements[position] {
+                Stmt::Expr(value) => builder_call(context, value).and_then(|(_, arguments)| arguments.first().cloned()),
+                _ => None,
+            };
+            node.statements.truncate(position);
+            node.end = End::Return(result);
+        }
+    }
+}
+
+/// Replaces waiting for the result of a task with `await`. Returns whether something was changed.
+pub fn restore_awaits(context: &mut Context, graph: &mut Graph) -> bool {
+    let mut has_changed = false;
+    // The method pauses if the task is not finished yet.
+    for index in 0..graph.nodes.len() {
+        let End::Branch(condition, yes, no) = &graph.nodes[index].end else { continue };
+        let context = &*context;
+        let calls = |n: NodeId| {
+            graph.nodes[n].statements.iter().any(|s| {
+                matches!(s, Stmt::Expr(value)
+                if builder_call(context, value).is_some_and(|(n, _)| n.contains("OnCompleted")))
+            })
+        };
+        let waits = |mut n: NodeId| {
+            for _ in 0..8 {
+                match graph.nodes[n].end {
+                    _ if calls(n) => return true,
+                    End::Jump(next) => n = next,
+                    _ => return false,
+                }
+            }
+            false
+        };
+        let mut is_check = false;
+        condition.visit(&mut |part| is_check |= matches!(part, Expr::Property(_, m, _) if &*m.name == "get_IsCompleted"));
+        if !is_check {
+            continue;
+        }
+        let next = if waits(*yes) {
+            *no
+        } else if waits(*no) {
+            *yes
+        } else {
+            continue;
+        };
+        graph.nodes[index].end = End::Jump(next);
+        has_changed = true;
+    }
+    graph.expressions_mut(&mut |value| {
+        value.transform(&mut |part| {
+            let Expr::Call(Some(awaiter), method, _) = part else { return };
+            if &*method.name != "GetResult" {
+                return;
+            }
+            let Expr::Call(target, start, arguments) = &mut **awaiter else { return };
+            if &*start.name != "GetAwaiter" {
+                return;
+            }
+            if let Some(task) = target.take().or_else(|| arguments.drain(..).next().map(Box::new)) {
+                *part = Expr::Await(task, method.result.clone());
+                has_changed = true;
+            }
+        });
+    });
+    for index in 0..graph.nodes.len() {
+        let mut position = 0;
+        while position < graph.nodes[index].statements.len() {
+            let found = match super::flow::variable_assignment(&graph.nodes[index].statements[position]) {
+                Some((variable, Expr::Call(target, method, arguments))) if &*method.name == "GetAwaiter" => {
+                    let task = target.as_ref().map(|t| (**t).clone()).or_else(|| arguments.first().cloned());
+                    task.map(|task| (variable, task))
+                }
+                _ => None,
+            };
+            position += 1;
+            let Some((awaiter, task)) = found else { continue };
+            // The result is taken after the check in the same node.
+            let node = &mut graph.nodes[index];
+            let new = context.add_variable(context.type_of(&task));
+            let mut is_found = false;
+            let mut replace = |value: &mut Expr| {
+                value.transform(&mut |part| {
+                    let result = match part {
+                        Expr::Call(Some(target), method, _)
+                            if !is_found && &*method.name == "GetResult" && is_variable(target, awaiter) =>
+                        {
+                            method.result.clone()
+                        }
+                        _ => return,
+                    };
+                    is_found = true;
+                    *part = Expr::Await(Box::new(Expr::Variable(new)), result);
+                });
+            };
+            node.statements[position..].iter_mut().for_each(|s| s.expressions_mut(&mut replace));
+            if let Some(value) = node.end.expression_mut() {
+                replace(value);
+            }
+            if is_found {
+                node.statements[position - 1] = assignment(Expr::Variable(new), task);
+                has_changed = true;
+            }
+        }
+    }
+    has_changed
+}

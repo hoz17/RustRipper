@@ -1,0 +1,42 @@
+[package]
+name = "rustripper"
+description = "Shows and exports the content of Unity games"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "RustRipper"
+path = "src/main.rs"
+
+[[bin]]
+name = "rustripper-cli"
+path = "src/cli.rs"
+
+[features]
+# Saves pictures of the window, for checks and for the documentation.
+screenshots = ["dep:image"]
+
+[dependencies]
+eframe = { version = "0.38.1", default-features = false, features = ["glow", "default_fonts"] }
+image = { version = "0.25", default-features = false, features = ["png"], optional = true }
+glam.workspace = true
+rfd = "0.18.0"
+ripper-code.workspace = true
+ripper-core.workspace = true
+rodio = "0.23.0"
+serde_json.workspace = true
+rayon.workspace = true
+skrifa = "0.49"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_Media_MediaFoundation",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_PropertiesSystem",
+] }

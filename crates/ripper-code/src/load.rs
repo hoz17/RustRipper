@@ -1,0 +1,95 @@
+//! Finds the code of a game and reads it.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use ripper_core::project::{Project, ScriptSources};
+use ripper_core::{Game, Progress};
+use ripper_io::{Error, Result, bail};
+
+use crate::arm64::program::Program;
+use crate::binary::Binary;
+use crate::decompile::Decompiler;
+use crate::dotnet::DotNet;
+use crate::il::DotNetCode;
+use crate::il2cpp::Il2Cpp;
+use crate::metadata::Metadata;
+use crate::model::Code;
+use crate::script_types::ScriptTypeFinder;
+use crate::source::BodySource;
+use crate::sources::Sources;
+
+/// The code of a game with everything that is needed to read its methods
+pub struct GameSource {
+    pub code: Arc<Code>,
+    pub origin: Origin,
+}
+
+pub enum Origin {
+    DotNet(DotNet),
+    Il2Cpp(Box<Il2Cpp>),
+}
+
+/// A game which was opened
+pub struct Opened {
+    pub project: Project,
+    /// Why the scripts of the game are missing
+    pub code_error: Option<Error>,
+}
+
+/// Opens a game together with its code.
+pub fn open<P: AsRef<Path>>(paths: &[P], progress: &Progress) -> Result<Opened> {
+    let mut game = Game::open(paths, progress)?;
+    if game.assets().next().is_none() {
+        bail!("no assets of a Unity game were found");
+    }
+    let source = GameSource::read(&game, progress);
+    progress.check()?;
+    let mut scripts: Option<Arc<dyn ScriptSources>> = None;
+    let code_error = match source {
+        Ok(source) => {
+            source.connect(&mut game);
+            let code = source.code.clone();
+            scripts = Some(Arc::new(Sources::new(code, source.into_bodies(), game.version)));
+            None
+        }
+        Err(error) => Some(error),
+    };
+    Ok(Opened { project: Project::new(Arc::new(game), scripts, progress)?, code_error })
+}
+
+impl GameSource {
+    /// Reads the code of a game. An error means that the scripts are missing, but the assets can be used anyway.
+    pub fn read(game: &Game, progress: &Progress) -> Result<Self> {
+        progress.start("Reading code", 0);
+        let (metadata, binary) = (&game.code.metadata, &game.code.binary);
+        if let (Some(metadata), Some((path, binary))) = (metadata, binary) {
+            let metadata = Metadata::read(metadata.clone(), game.version)?;
+            let binary = Binary::read(binary.clone()).map_err(|e| e.within(path))?;
+            let il2cpp = Il2Cpp::new(binary, metadata)?;
+            return Ok(Self { code: Arc::new(il2cpp.to_code()), origin: Origin::Il2Cpp(Box::new(il2cpp)) });
+        }
+        if game.code.assemblies.is_empty() {
+            bail!("the game has no code which can be read");
+        }
+        let mut dotnet = DotNet::read(&game.code.assemblies);
+        Ok(Self { code: Arc::new(dotnet.to_code()), origin: Origin::DotNet(dotnet) })
+    }
+
+    /// What turns the code of methods into C#
+    pub fn into_bodies(self) -> Option<Arc<dyn BodySource>> {
+        match self.origin {
+            Origin::DotNet(dotnet) => {
+                let il = DotNetCode { code: self.code.clone(), dotnet };
+                Some(Arc::new(Decompiler::new(self.code, Box::new(il))))
+            }
+            Origin::Il2Cpp(il2cpp) => Some(Arc::new(Decompiler::for_program(Program::new(self.code, *il2cpp)?))),
+        }
+    }
+
+    /// Lets a game read the fields of its scripts.
+    pub fn connect(&self, game: &mut Game) {
+        let version = game.version;
+        game.set_script_types(Box::new(ScriptTypeFinder::new(self.code.clone(), version)));
+    }
+}

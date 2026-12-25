@@ -1,0 +1,11 @@
+[package]
+name = "ripper-code"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+rayon.workspace = true
+ripper-core.workspace = true
+ripper-io.workspace = true

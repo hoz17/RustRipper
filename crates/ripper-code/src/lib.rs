@@ -1,0 +1,20 @@
+//! The code of a Unity game: reads its types and turns them back into source code.
+
+pub mod arm64;
+pub mod ast;
+pub mod binary;
+pub mod decompile;
+pub mod dotnet;
+pub mod expression;
+pub mod il;
+pub mod il2cpp;
+pub mod load;
+pub mod metadata;
+pub mod model;
+pub mod names;
+pub mod script_types;
+pub mod source;
+pub mod sources;
+pub mod unwind;
+
+pub use load::{GameSource, Opened, open};

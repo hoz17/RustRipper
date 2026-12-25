@@ -1,0 +1,37 @@
+//! Opens the window. Paths of games can be given as arguments.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod app;
+mod export_window;
+mod highlight;
+mod icons;
+mod language;
+mod preferences;
+#[cfg(feature = "screenshots")]
+mod screenshots;
+mod theme;
+mod tree;
+#[cfg(windows)]
+mod video_reader;
+mod viewer;
+
+fn main() -> eframe::Result {
+    let paths = std::env::args_os().skip(1).map(Into::into).collect();
+    let options = eframe::NativeOptions {
+        viewport: eframe::egui::ViewportBuilder::default().with_inner_size([1360.0, 860.0]).with_min_inner_size([760.0, 480.0]),
+        depth_buffer: 24,
+        multisampling: 4,
+        centered: true,
+        ..Default::default()
+    };
+    eframe::run_native(
+        "RustRipper",
+        options,
+        Box::new(|context| {
+            let app = app::App::new(&context.egui_ctx, paths);
+            #[cfg(feature = "screenshots")]
+            let app = screenshots::Photographer::new(app);
+            Ok(Box::new(app))
+        }),
+    )
+}
