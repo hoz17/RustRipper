@@ -23,6 +23,7 @@ mod inlined;
 mod known;
 mod library;
 pub mod machines;
+mod operators;
 mod pins;
 mod polish;
 mod rules;
@@ -260,6 +261,9 @@ impl Decompiler {
         whole::join_fields(&context, &mut block);
         self.use_properties(&context, &mut block);
         polish::polish(&mut context, &mut block);
+        if matches!(self.source, Source::Arm64(_)) {
+            operators::restore_operators(&context, &mut block);
+        }
         if &*method.name == "Finalize" && method.parameters.is_empty() {
             unwrap_finalizer(&mut block);
         }
