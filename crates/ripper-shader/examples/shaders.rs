@@ -1,4 +1,4 @@
-//! Writes all shaders of a game into a folder, and each program into a file of its own.
+//! Writes all shaders of a game into a folder, and each program into a file of its own: `<game> <folder> [<part of a name>] [one|all]`.
 
 use rayon::prelude::*;
 use ripper_core::{Game, Progress};
@@ -11,6 +11,7 @@ fn main() -> ripper_io::Result<()> {
     let folder = std::path::Path::new(&arguments[1]);
     let _ = std::fs::create_dir_all(folder);
     let shaders: Vec<_> = game.assets().filter(|&id| game.class_id(id) == 48).collect();
+    let programs = std::sync::atomic::AtomicUsize::new(0);
     let lines: Vec<(usize, usize, String)> = shaders
         .par_iter()
         .filter_map(|&id| {
@@ -20,9 +21,15 @@ fn main() -> ripper_io::Result<()> {
                 return None;
             }
             let start = std::time::Instant::now();
-            let result = lab::write(&shader, game.version_of(id));
+            let how_many = match arguments.get(3).map(String::as_str) {
+                Some("one") => lab::Variants::One,
+                Some("all") => lab::Variants::All,
+                _ => lab::Variants::Keywords,
+            };
+            let result = lab::write(&shader, game.version_of(id), how_many);
             let file = format!("{}_{}", name.replace(['/', ' ', ':'], "_"), game.path_id(id));
             let _ = std::fs::write(folder.join(format!("{file}.shader")), &result.text);
+            programs.fetch_add(result.programs.len(), std::sync::atomic::Ordering::Relaxed);
             for (index, program) in result.programs.iter().enumerate() {
                 let _ = std::fs::write(folder.join(format!("{file}.{index}.hlsl")), program);
             }
@@ -38,6 +45,7 @@ fn main() -> ripper_io::Result<()> {
         })
         .collect();
     lines.iter().for_each(|l| println!("{}", l.2));
+    println!("{} programs", programs.load(std::sync::atomic::Ordering::Relaxed));
     println!("all: {} of {} passes", lines.iter().map(|l| l.1).sum::<usize>(), lines.iter().map(|l| l.0).sum::<usize>());
     Ok(())
 }

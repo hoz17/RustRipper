@@ -4,7 +4,7 @@ use eframe::egui::{
     self, Align, Button, ComboBox, CursorIcon, Id, Layout, Modal, Response, RichText, ScrollArea, Sense, Slider, TextEdit, Ui, vec2,
 };
 use ripper_core::io::UnityVersion;
-use ripper_core::options::{AudioFormat, Choice, Folders, ImageFormat, OpenOptions, ScriptDetail};
+use ripper_core::options::{AudioFormat, Choice, Folders, ImageFormat, OpenOptions, ScriptDetail, ShaderVariants};
 use ripper_core::project::FileKind;
 
 use crate::export_window::{choose_folder, kind_name, open_folder};
@@ -337,6 +337,19 @@ fn show_exporting(rows: &mut Rows, preferences: &mut Preferences) {
         |format, words| match format {
             AudioFormat::Original => words.pick("Original", "Gốc"),
             AudioFormat::Wav => "WAV",
+        },
+    );
+    rows.choice(
+        ["Shader variants", "Biến thể shader"],
+        [
+            "A game has many compiled forms of each shader, one for each combination of keywords. All of them can make very long files.",
+            "Mỗi shader trong game có nhiều bản đã biên dịch, mỗi tổ hợp từ khóa một bản. Ghi tất cả có thể làm file rất dài.",
+        ],
+        &mut export.shaders,
+        |variants, words| match variants {
+            ShaderVariants::One => words.pick("Only the simplest", "Chỉ bản đơn giản nhất"),
+            ShaderVariants::Keywords => words.pick("One for each keyword", "Mỗi từ khóa một bản"),
+            ShaderVariants::All => words.pick("All", "Tất cả"),
         },
     );
     rows.title(["Files", "File"]);

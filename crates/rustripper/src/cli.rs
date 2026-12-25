@@ -25,13 +25,27 @@ Options for opening games:
 Options for exporting:
     --images png|tga|bmp|jpg           The format of textures
     --sounds original|wav              The format of sounds
+    --shaders keywords|one|all         The variants of each shader: one for each keyword, only the simplest, or all
     --meta yes|no                      Whether files get a .meta file for Unity
     --sprite-images yes|no             Also cuts sprites out as PNG files
     --mesh-models yes|no               Also writes meshes as OBJ files
 The first of the choices is used if an option is missing, but there are no additional images and models then.";
 
-const OPTIONS: [&str; 12] =
-    ["output", "only", "file", "help", "scripts", "folders", "unity", "images", "sounds", "meta", "sprite-images", "mesh-models"];
+const OPTIONS: [&str; 12] = [
+    "output",
+    "only",
+    "file",
+    "help",
+    "scripts",
+    "folders",
+    "unity",
+    "images",
+    "sounds",
+    "shaders",
+    "meta",
+    "sprite-images",
+    "mesh-models",
+];
 
 struct Arguments {
     command: String,
@@ -92,6 +106,7 @@ impl Arguments {
         Ok(ExportOptions {
             images: self.choice("images")?,
             audio: self.choice("sounds")?,
+            shaders: self.choice("shaders")?,
             has_meta_files: self.is_wanted("meta", true)?,
             has_sprite_images: self.is_wanted("sprite-images", false)?,
             has_mesh_models: self.is_wanted("mesh-models", false)?,

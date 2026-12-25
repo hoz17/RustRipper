@@ -13,7 +13,7 @@ use crate::convert::{add_tangent_modes, convert, set};
 use crate::game::{AssetId, Game};
 use crate::mesh::{read_mesh, to_obj};
 use crate::names::{UniqueNames, fix_file_name, fix_path, without_copy_suffix};
-use crate::options::{AudioFormat, ExportOptions, Folders, ImageFormat};
+use crate::options::{AudioFormat, ExportOptions, Folders, ImageFormat, ShaderVariants};
 use crate::progress::Progress;
 use crate::texture::{Image, atlas_entry, combine, read_sprite, read_texture, streamed_data};
 use crate::yaml::{YamlWriter, guid_text};
@@ -471,12 +471,16 @@ impl Project {
             FileKind::Video => read_video(&self.game, main).map(|(_, data)| data),
             FileKind::Font => Ok(self.game.read(main)?.at("m_FontData").as_bytes().cloned().unwrap_or_default()),
             FileKind::Text => text_bytes(&self.game, main),
-            FileKind::Shader => text(crate::shader::source(&self.game.read(main)?, self.game.version_of(main))),
+            FileKind::Shader => self.shader(main, ShaderVariants::default()),
             _ => text(self.yaml(index)?),
         }
     }
 
     /// Creates a file and the file which describes it to Unity.
+    fn shader(&self, id: AssetId, variants: ShaderVariants) -> Result<Bytes> {
+        Ok(crate::shader::source(&self.game.read(id)?, self.game.version_of(id), variants).into())
+    }
+
     pub fn render(&self, index: usize, options: &ExportOptions) -> Result<Vec<Output>> {
         let file = &self.files[index];
         let (path, data) = match (file.kind, file.main) {
@@ -488,6 +492,7 @@ impl Project {
                 let sound = audio::to_wave(audio::read_audio_clip(&self.game, id)?)?;
                 (self.path_with_extension(index, sound.extension), sound.data)
             }
+            (FileKind::Shader, Some(id)) => (file.path.clone(), self.shader(id, options.shaders)?),
             _ => (file.path.clone(), self.content(index)?),
         };
         let mut result = Vec::with_capacity(2);

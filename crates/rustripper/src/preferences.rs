@@ -165,6 +165,7 @@ impl Preferences {
         let (export, stored) = (&mut result.export, &value["export"]);
         read(&mut export.images, choice(&stored["images"]));
         read(&mut export.audio, choice(&stored["sounds"]));
+        read(&mut export.shaders, choice(&stored["shader_variants"]));
         read(&mut export.has_meta_files, stored["meta_files"].as_bool());
         read(&mut export.has_sprite_images, stored["sprite_images"].as_bool());
         read(&mut export.has_mesh_models, stored["mesh_models"].as_bool());
@@ -197,6 +198,7 @@ impl Preferences {
             "export": {
                 "images": self.export.images.code(),
                 "sounds": self.export.audio.code(),
+                "shader_variants": self.export.shaders.code(),
                 "meta_files": self.export.has_meta_files,
                 "sprite_images": self.export.has_sprite_images,
                 "mesh_models": self.export.has_mesh_models,
@@ -242,7 +244,7 @@ impl Preferences {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ripper_core::options::{AudioFormat, Folders, ImageFormat, ScriptDetail};
+    use ripper_core::options::{AudioFormat, Folders, ImageFormat, ScriptDetail, ShaderVariants};
 
     #[test]
     fn preferences_can_be_read_again() {
@@ -260,6 +262,7 @@ mod tests {
             export: ExportOptions {
                 images: ImageFormat::Tga,
                 audio: AudioFormat::Wav,
+                shaders: ShaderVariants::All,
                 has_meta_files: false,
                 has_sprite_images: true,
                 has_mesh_models: true,

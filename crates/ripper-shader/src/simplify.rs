@@ -27,7 +27,10 @@ pub fn simplify(function: &mut Function) {
             break;
         }
     }
+    move_conditions(&mut function.body);
     split(function);
+    // Values which belong together have the same variable only now.
+    tidy_all(&mut function.body);
     remove_unused(function);
     name_locals(function);
 }
@@ -121,6 +124,37 @@ fn has_call(value: &Expr) -> bool {
     let mut result = matches!(value.kind, Kind::Method(..));
     value.for_each(&mut |part| result |= has_call(part));
     result
+}
+
+/// Writes loops which end if a condition is false so that they start with it: `while (c) { … }` instead of
+/// `while (true) { if (c) { …; continue; } else { break; } }`.
+fn move_conditions(body: &mut [Stmt]) {
+    for statement in body {
+        statement.blocks_mut().into_iter().for_each(|block| move_conditions(block));
+        let Stmt::Loop(body) = statement else { continue };
+        let is_end = |block: &[Stmt]| block == [Stmt::Break];
+        let place = body.iter().position(|s| matches!(s, Stmt::If(_, yes, no) if is_end(no) || is_end(yes) && !no.is_empty()));
+        if let Some(place) = place {
+            let after = body.split_off(place + 1);
+            let Some(Stmt::If(condition, yes, no)) = body.pop() else { unreachable!("the place was found") };
+            let (condition, inner) = if is_end(&no) { (negated(condition), yes) } else { (condition, no) };
+            body.push(Stmt::If(condition, vec![Stmt::Break], Vec::new()));
+            body.extend(inner);
+            body.extend(after);
+        }
+        remove_last_continue(body);
+    }
+}
+
+/// The end of a loop continues with its start anyway.
+fn remove_last_continue(body: &mut Vec<Stmt>) {
+    if body.last() == Some(&Stmt::Continue) {
+        body.pop();
+    }
+    if let Some(Stmt::If(_, yes, no)) = body.last_mut() {
+        remove_last_continue(yes);
+        remove_last_continue(no);
+    }
 }
 
 /// `if (c) { x = a; } else { x = b; }` is `x = c ? a : b;`.
@@ -409,5 +443,20 @@ fn suggestion(function: &Function, value: &Expr) -> Option<String> {
             }
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loops_start_with_their_condition() {
+        let condition = Expr { kind: Kind::Var(0), ty: Type::Vector(Base::Bool, 1) };
+        let step = Stmt::Do(Expr { kind: Kind::Var(1), ty: Type::Vector(Base::Float, 1) });
+        let choice = Stmt::If(condition.clone(), vec![step.clone(), Stmt::Continue], vec![Stmt::Break]);
+        let mut body = vec![Stmt::Loop(vec![choice])];
+        move_conditions(&mut body);
+        assert_eq!(body, [Stmt::Loop(vec![Stmt::If(negated(condition), vec![Stmt::Break], Vec::new()), step])]);
     }
 }

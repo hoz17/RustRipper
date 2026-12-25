@@ -12,7 +12,7 @@ State of 2026-12-25, version 0.0.5. Change this file together with the code.
 | Scripts of Mono games | Works, with few compile errors |
 | Scripts of IL2CPP games for ARM64 | Mostly readable, not free of errors |
 | Scripts of IL2CPP games for other processors | Only declarations |
-| Shaders with programs for Vulkan, OpenGL or Direct3D 11 | Readable HLSL, one variant for each pass. Not tried in the Unity editor yet |
+| Shaders with programs for Vulkan, OpenGL or Direct3D 11 | Readable HLSL. Each pass has one variant for each keyword, or all of them. All 14 800 programs of three games which were tried compile in the editor of Unity 6 |
 | Shaders with programs only for Metal | Only a skeleton with the properties |
 | Animation clips and controllers | Written in the format of the editor. They match the original files of a project, but were not opened in the editor yet |
 | Prefabs of user interfaces | Exported, but not shown in the 3D view |

@@ -79,11 +79,19 @@ impl Choice for AudioFormat {
     const ALL: &'static [(Self, &'static str)] = &[(Self::Original, "original"), (Self::Wav, "wav")];
 }
 
+/// How many of the variants of each shader program are written
+pub use ripper_shader::lab::Variants as ShaderVariants;
+
+impl Choice for ShaderVariants {
+    const ALL: &'static [(Self, &'static str)] = &[(Self::Keywords, "keywords"), (Self::One, "one"), (Self::All, "all")];
+}
+
 /// Choices about the exported files
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExportOptions {
     pub images: ImageFormat,
     pub audio: AudioFormat,
+    pub shaders: ShaderVariants,
     /// Whether files get a `.meta` file. Unity needs them to find the files which others refer to.
     pub has_meta_files: bool,
     /// Whether sprites are also cut out as images
@@ -97,6 +105,7 @@ impl Default for ExportOptions {
         Self {
             images: ImageFormat::Png,
             audio: AudioFormat::Original,
+            shaders: ShaderVariants::Keywords,
             has_meta_files: true,
             has_sprite_images: false,
             has_mesh_models: false,

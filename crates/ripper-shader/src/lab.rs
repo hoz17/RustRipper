@@ -15,6 +15,16 @@ use crate::simplify::simplify;
 const PLATFORMS: [i64; 5] = [VULKAN, DIRECT3D, OPENGL[0], OPENGL[1], OPENGL[2]];
 /// OpenGL ES 3, OpenGL for computers, and OpenGL ES 2
 const OPENGL: [i64; 3] = [9, 15, 5];
+/// Keywords of Unity for drawing many objects at once or for both eyes. The code for them needs macros of Unity.
+const SPECIAL_KEYWORDS: [&str; 7] = [
+    "INSTANCING_ON",
+    "PROCEDURAL_INSTANCING_ON",
+    "DOTS_INSTANCING_ON",
+    "UNITY_SINGLE_PASS_STEREO",
+    "STEREO_INSTANCING_ON",
+    "STEREO_MULTIVIEW_ON",
+    "STEREO_CUBEMAP_RENDER_ON",
+];
 /// Direct3D 11
 const DIRECT3D: i64 = 4;
 const VULKAN: i64 = 18;
@@ -49,12 +59,24 @@ pub struct Text {
     pub changed: Vec<String>,
 }
 
+/// How many of the compiled forms of each program are written
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Variants {
+    /// Only the simplest one
+    One,
+    /// One for each keyword
+    #[default]
+    Keywords,
+    All,
+}
+
 /// Writes a shader which was compiled by Unity 5.5 or later.
-pub fn write(shader: &Value, version: UnityVersion) -> Text {
+pub fn write(shader: &Value, version: UnityVersion, how_many: Variants) -> Text {
     let form = shader.at("m_ParsedForm");
     let mut writer = Writer {
         shader,
         version,
+        how_many,
         blobs: HashMap::new(),
         text: format!("Shader \"{}\"\n{{\n", form.str("m_Name")),
         result: Text { text: String::new(), passes: 0, complete: 0, problems: Vec::new(), programs: Vec::new(), changed: Vec::new() },
@@ -169,13 +191,14 @@ const BLEND_OPERATION: [&str; 21] = [
     "LogicalOrReverse",
     "LogicalOrInverted",
 ];
-const COMPARE: [&str; 9] = ["Disabled", "Never", "Less", "Equal", "LEqual", "Greater", "NotEqual", "GEqual", "Always"];
+const COMPARE: [&str; 9] = ["Off", "Never", "Less", "Equal", "LEqual", "Greater", "NotEqual", "GEqual", "Always"];
 const STENCIL: [&str; 8] = ["Keep", "Zero", "Replace", "IncrSat", "DecrSat", "Invert", "IncrWrap", "DecrWrap"];
 const SWITCH: [&str; 2] = ["Off", "On"];
 
 struct Writer<'a> {
     shader: &'a Value,
     version: UnityVersion,
+    how_many: Variants,
     blobs: HashMap<usize, Blob>,
     text: String,
     result: Text,
@@ -199,6 +222,11 @@ impl Writer<'_> {
     }
 
     fn sub_shader(&mut self, sub_shader: &Value) {
+        if sub_shader.at("m_Passes").items().is_empty() {
+            // Unity does not accept this in source code.
+            self.line(1, "// A SubShader without passes is left out. The game does not contain its programs.");
+            return;
+        }
         self.line(1, "SubShader");
         self.line(1, "{");
         self.tags(sub_shader.at("m_Tags"), 2);
@@ -309,7 +337,7 @@ impl Writer<'_> {
                 [("Comp", "comp", &COMPARE[..]), ("Pass", "pass", &STENCIL), ("Fail", "fail", &STENCIL), ("ZFail", "zFail", &STENCIL)]
                     .map(|(name, field, names)| (name, named(operation.at(field), names)));
             let is_usual =
-                texts.iter().all(|(name, text)| if *name == "Comp" { text == "Always" || text == "Disabled" } else { text == "Keep" });
+                texts.iter().all(|(name, text)| if *name == "Comp" { text == "Always" || text == "Off" } else { text == "Keep" });
             if !is_usual {
                 lines.extend(texts.iter().filter(|(_, text)| text != "Disabled").map(|(name, text)| format!("{name}{suffix} {text}")));
             }
@@ -340,21 +368,10 @@ impl Writer<'_> {
         let platforms: Vec<i64> = self.shader.at("platforms").items().iter().filter_map(Value::as_i64).collect();
         for platform in PLATFORMS {
             let Some(index) = platforms.iter().position(|&p| p == platform) else { continue };
-            match self.program(pass, platform, index) {
-                Ok((text, keywords)) => {
+            match self.variants(pass, platform, index) {
+                Ok(written) => {
                     self.result.complete += 1;
-                    self.line(3, "HLSLPROGRAM");
-                    self.line(3, "#pragma vertex vert");
-                    self.line(3, "#pragma fragment frag");
-                    if !keywords.is_empty() {
-                        self.line(3, &format!("// This is the variant for: {}", keywords.join(" ")));
-                    }
-                    self.text.push('\n');
-                    for line in text.lines() {
-                        if line.is_empty() { self.text.push('\n') } else { self.line(3, line) }
-                    }
-                    self.line(3, "ENDHLSL");
-                    self.result.programs.push(text);
+                    self.write_variants(&written);
                     return;
                 }
                 Err(error) => problems.push(error.to_string()),
@@ -369,26 +386,150 @@ impl Writer<'_> {
         }
     }
 
-    /// The text of the simplest variant of the programs of a pass, and its keywords
-    fn program(&mut self, pass: &Value, platform: i64, index: usize) -> Result<(String, Vec<String>)> {
+    /// The texts of the chosen variants of a pass. The simplest one is the last.
+    fn variants(&mut self, pass: &Value, platform: i64, index: usize) -> Result<Written> {
         let names = Keywords::new(self.shader, pass);
-        // For Vulkan and OpenGL, all programs of a pass are together.
-        let variant = choose(pass.at("progVertex"), platform, &names, None).ok_or_else(|| Error::new("there is no variant"))?;
-        let (program, mut parameters) = self.read(&variant, index)?;
+        // For Vulkan and OpenGL, all programs of a pass are together. For Direct3D, each program has variants of its own.
+        let stages: &[&str] = if platform == DIRECT3D { &["progVertex", "progFragment"] } else { &["progVertex"] };
+        let stages: Vec<Vec<Variant>> = stages.iter().map(|stage| variants_of(pass.at(stage), platform)).collect();
+        let simplest = choose(&stages[0], &names, None).ok_or_else(|| Error::new("there is no variant"))?.keywords.clone();
+        let (text, keywords) = self.program(pass, platform, index, &names, &stages, &simplest)?;
+        let mut all: Vec<&[i64]> = stages.iter().flatten().map(|v| &v.keywords[..]).collect();
+        all.sort_by_key(|keywords| (keywords.len(), *keywords));
+        all.dedup();
+        let special: Vec<i64> = SPECIAL_KEYWORDS.iter().filter_map(|name| names.find(name)).collect();
+        all.retain(|keywords| !keywords.iter().any(|k| special.contains(k)));
+        let mut chosen: Vec<&[i64]> = Vec::new();
+        let mut covered: Vec<i64> = simplest.clone();
+        for &keywords in all.iter().filter(|k| ***k != simplest[..]) {
+            let is_new = keywords.iter().any(|k| !covered.contains(k));
+            if self.how_many == Variants::All || self.how_many == Variants::Keywords && is_new {
+                covered.extend(keywords);
+                chosen.push(keywords);
+            }
+        }
+        let most = if self.how_many == Variants::All { 128 } else { 32 };
+        let mut result = Written {
+            groups: Vec::new(),
+            variants: Vec::new(),
+            left_out: 0,
+            missing: Vec::new(),
+            is_modern: stages.iter().flatten().any(|v| v.is_modern),
+        };
+        chosen.truncate(most);
+        result.left_out = all.iter().filter(|k| ***k != simplest[..] && !chosen.contains(k)).count();
+        // The first condition which is true counts, so those with the most keywords have to be the first.
+        for keywords in chosen.iter().rev() {
+            let name = |k: &i64| names.names.get(k).cloned().unwrap_or_else(|| format!("KEYWORD_{k}"));
+            let list: Vec<String> = keywords.iter().map(name).collect();
+            match self.program(pass, platform, index, &names, &stages, keywords) {
+                Ok((text, _)) => result.variants.push((list, text)),
+                Err(error) => result.missing.push(format!("{}: {error}", list.join(" "))),
+            }
+        }
+        result.variants.push((keywords, text));
+        result.remove_needless();
+        let used: Vec<i64> = {
+            let is_used = |k: &i64| names.names.get(k).is_some_and(|name| result.variants.iter().any(|v| v.0.contains(name)));
+            let mut used: Vec<i64> = covered.iter().copied().filter(is_used).collect();
+            used.sort_unstable();
+            used.dedup();
+            used
+        };
+        if result.variants.len() > 1 {
+            result.groups = exclusive_groups(&used, &all)
+                .into_iter()
+                .map(|(group, is_optional)| {
+                    let names = group.iter().filter_map(|k| names.names.get(k).cloned());
+                    is_optional.then(|| "_".to_owned()).into_iter().chain(names).collect()
+                })
+                .collect();
+        }
+        Ok(result)
+    }
+
+    fn write_variants(&mut self, written: &Written) {
+        self.line(3, "HLSLPROGRAM");
+        self.line(3, "#pragma vertex vert");
+        self.line(3, "#pragma fragment frag");
+        const MODERN: [&str; 5] = ["RWTexture", "RWStructured", "Texture2DMS", "StructuredBuffer", ".Gather"];
+        if written.is_modern || written.variants.iter().any(|(_, text)| MODERN.iter().any(|word| text.contains(word))) {
+            self.line(3, "#pragma target 5.0");
+        }
+        for group in &written.groups {
+            self.line(3, &format!("#pragma multi_compile {}", group.join(" ")));
+        }
+        let Some(((keywords, simplest), others)) = written.variants.split_last() else { return };
+        if others.is_empty() && !keywords.is_empty() {
+            self.line(3, &format!("// This is the variant for: {}", keywords.join(" ")));
+        }
+        if written.left_out > 0 {
+            let count = written.left_out;
+            self.line(3, &format!("// The game has {count} more variants of this pass, for other keywords or combinations of them."));
+        }
+        for problem in &written.missing {
+            self.line(3, &format!("// A variant is missing: {problem}"));
+            self.result.problems.push(problem.clone());
+        }
+        self.text.push('\n');
+        let mut index = 0;
+        while index < others.len() {
+            // Variants with the same code one after the other
+            let text = &others[index].1;
+            let count = others[index..].iter().take_while(|v| v.1 == *text).count();
+            let conditions: Vec<String> = others[index..index + count]
+                .iter()
+                .map(|(keywords, _)| {
+                    let all = keywords.iter().map(|k| format!("defined({k})")).collect::<Vec<_>>().join(" && ");
+                    if count > 1 && keywords.len() > 1 { format!("({all})") } else { all }
+                })
+                .collect();
+            self.line(3, &format!("#{} {}", if index == 0 { "if" } else { "elif" }, conditions.join(" || ")));
+            self.program_text(text);
+            index += count;
+        }
+        if !others.is_empty() {
+            self.line(3, "#else");
+        }
+        self.program_text(simplest);
+        if !others.is_empty() {
+            self.line(3, "#endif");
+        }
+        self.line(3, "ENDHLSL");
+    }
+
+    fn program_text(&mut self, text: &str) {
+        for line in text.lines() {
+            if line.is_empty() { self.text.push('\n') } else { self.line(3, line) }
+        }
+        self.result.programs.push(text.to_owned());
+    }
+
+    /// The text of the programs of a pass for some keywords, and the names of them
+    fn program(
+        &mut self,
+        pass: &Value,
+        platform: i64,
+        index: usize,
+        names: &Keywords,
+        stages: &[Vec<Variant>],
+        wanted: &[i64],
+    ) -> Result<(String, Vec<String>)> {
+        let variant = choose(&stages[0], names, Some(wanted)).ok_or_else(|| Error::new("there is no variant"))?;
+        let (program, mut parameters) = self.read(variant, index)?;
         add_common(pass.at("progVertex"), pass, &mut parameters);
         let (mut vertex, mut fragment) = match platform {
             VULKAN => crate::vulkan::read(&program, &parameters, self.version)?,
             _ if OPENGL.contains(&platform) => crate::glsl::read(&program.data)?,
-            // For Direct3D, each program has variants of its own.
             _ => {
-                let variant = choose(pass.at("progFragment"), platform, &names, Some(&variant.keywords));
+                let variant = stages.get(1).and_then(|variants| choose(variants, names, Some(wanted)));
                 let variant = variant.ok_or_else(|| Error::new("there is no variant of the fragment program"))?;
-                let (fragment, mut more) = self.read(&variant, index)?;
+                let (fragment, mut more) = self.read(variant, index)?;
                 add_common(pass.at("progFragment"), pass, &mut more);
                 crate::dxbc::read((&program, &parameters), (&fragment, &more))?
             }
         };
-        let mut keywords: Vec<String> = variant.keywords.iter().filter_map(|k| names.names.get(k).cloned()).collect();
+        let mut keywords: Vec<String> = wanted.iter().filter_map(|k| names.names.get(k).cloned()).collect();
         if keywords.is_empty() {
             keywords = program.keywords;
         }
@@ -445,7 +586,12 @@ struct Variant {
     entry: usize,
     parameters: Option<usize>,
     keywords: Vec<i64>,
+    /// Whether it was compiled for shader model 5
+    is_modern: bool,
 }
+
+/// The kinds of programs for Direct3D 11 with shader model 5
+const MODERN_KINDS: [i64; 5] = [16, 18, 20, 21, 22];
 
 /// The graphics system for the kind of a program
 fn platform_of(kind: i64) -> i64 {
@@ -461,8 +607,8 @@ fn platform_of(kind: i64) -> i64 {
     }
 }
 
-/// Selects the variant with the wanted keywords or the fewest ones, but one with light if there are any.
-fn choose(program: &Value, platform: i64, names: &Keywords, wanted: Option<&[i64]>) -> Option<Variant> {
+/// All compiled forms of a program for a graphics system
+fn variants_of(program: &Value, platform: i64) -> Vec<Variant> {
     let mut variants = Vec::new();
     let players = program.at("m_PlayerSubPrograms").items();
     if players.is_empty() {
@@ -470,7 +616,12 @@ fn choose(program: &Value, platform: i64, names: &Keywords, wanted: Option<&[i64
             if platform_of(variant.int("m_GpuProgramType")) == platform {
                 let keywords = ["m_KeywordIndices", "m_GlobalKeywordIndices", "m_LocalKeywordIndices"];
                 let keywords = keywords.iter().flat_map(|f| variant.at(f).items()).filter_map(Value::as_i64).collect();
-                variants.push(Variant { entry: variant.int("m_BlobIndex") as usize, parameters: None, keywords });
+                variants.push(Variant {
+                    entry: variant.int("m_BlobIndex") as usize,
+                    parameters: None,
+                    keywords,
+                    is_modern: MODERN_KINDS.contains(&variant.int("m_GpuProgramType")),
+                });
             }
         }
     }
@@ -480,10 +631,20 @@ fn choose(program: &Value, platform: i64, names: &Keywords, wanted: Option<&[i64
             if platform_of(variant.int("m_GpuProgramType")) == platform {
                 let parameters = parameters.and_then(|p| p.items().get(index)).and_then(Value::as_i64).map(|p| p as usize);
                 let keywords = variant.at("m_KeywordIndices").items().iter().filter_map(Value::as_i64).collect();
-                variants.push(Variant { entry: variant.int("m_BlobIndex") as usize, parameters, keywords });
+                variants.push(Variant {
+                    entry: variant.int("m_BlobIndex") as usize,
+                    parameters,
+                    keywords,
+                    is_modern: MODERN_KINDS.contains(&variant.int("m_GpuProgramType")),
+                });
             }
         }
     }
+    variants
+}
+
+/// Selects the variant with the wanted keywords or the fewest ones, but one with light if there are any.
+fn choose<'v>(variants: &'v [Variant], names: &Keywords, wanted: Option<&[i64]>) -> Option<&'v Variant> {
     let [instancing, stereo, directional, point] =
         ["INSTANCING_ON", "UNITY_SINGLE_PASS_STEREO", "DIRECTIONAL", "POINT"].map(|name| names.find(name));
     let has = |variant: &Variant, keyword: Option<i64>| keyword.is_some_and(|k| variant.keywords.contains(&k));
@@ -493,7 +654,48 @@ fn choose(program: &Value, platform: i64, names: &Keywords, wanted: Option<&[i64
         let is_other = wanted.is_some_and(|w| w != &v.keywords[..]);
         (is_other, is_special, needs_light && !has(v, directional) && !has(v, point), v.keywords.len())
     };
-    variants.into_iter().min_by_key(rank)
+    variants.iter().min_by_key(|v| rank(v))
+}
+
+/// The variants of a pass which are written
+struct Written {
+    /// The keywords for each `#pragma multi_compile`
+    groups: Vec<Vec<String>>,
+    /// The keywords and the text of each variant. The last one is for all other keywords.
+    variants: Vec<(Vec<String>, String)>,
+    left_out: usize,
+    missing: Vec<String>,
+    is_modern: bool,
+}
+
+impl Written {
+    /// Removes variants which do not differ from the last one, if no other condition would be true for them.
+    fn remove_needless(&mut self) {
+        let Some((_, simplest)) = self.variants.last().cloned() else { return };
+        let mut index = self.variants.len() - 1;
+        while index > 0 {
+            index -= 1;
+            let (keywords, text) = &self.variants[index];
+            let others = &self.variants[index + 1..self.variants.len() - 1];
+            if *text == simplest && !others.iter().any(|other| other.0.iter().all(|k| keywords.contains(k))) {
+                self.variants.remove(index);
+            }
+        }
+    }
+}
+
+/// Puts keywords which are never used together into the same group, and says whether there are variants without all of them.
+fn exclusive_groups(used: &[i64], variants: &[&[i64]]) -> Vec<(Vec<i64>, bool)> {
+    let mut groups: Vec<Vec<i64>> = Vec::new();
+    for &keyword in used {
+        let is_together = |other: &i64| variants.iter().any(|v| v.contains(&keyword) && v.contains(other));
+        match groups.iter_mut().find(|group| !group.iter().any(is_together)) {
+            Some(group) => group.push(keyword),
+            None => groups.push(vec![keyword]),
+        }
+    }
+    let is_optional = |group: &Vec<i64>| variants.iter().any(|v| !v.iter().any(|k| group.contains(k)));
+    groups.into_iter().map(|group| (group.clone(), is_optional(&group))).collect()
 }
 
 /// Adds the parameters which are the same for all variants. The shader has them only once.
@@ -530,7 +732,7 @@ fn add_common(program: &Value, pass: &Value, parameters: &mut Parameters) {
     parameters.structured.extend(slots("m_BufferParams"));
     parameters.writable.extend(slots("m_UAVParams"));
     for sampler in common.at("m_Samplers").items() {
-        parameters.samplers.push((sampler.int("m_Sampler") as u32, sampler.int("m_BindPoint") as i32));
+        parameters.samplers.push((sampler.int("sampler") as u32, sampler.int("bindPoint") as i32));
     }
     for texture in common.at("m_TextureParams").items() {
         let Some(name) = names.get(&texture.int("m_NameIndex")) else { continue };
@@ -559,5 +761,34 @@ fn read_common_fields(value: &Value, names: &HashMap<i64, &str>, fields: &mut Ve
                 ..Default::default()
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keywords_which_exclude_each_other_are_one_group() {
+        let variants: [&[i64]; 5] = [&[], &[1], &[2], &[1, 3], &[2, 3]];
+        assert_eq!(exclusive_groups(&[1, 2, 3], &variants), [(vec![1, 2], true), (vec![3], true)]);
+        // One of them is always used.
+        assert_eq!(exclusive_groups(&[1, 2], &variants[1..]), [(vec![1, 2], false)]);
+    }
+
+    #[test]
+    fn variants_like_the_last_one_are_removed() {
+        let variant = |keywords: &[&str], text: &str| (keywords.iter().map(|k| (*k).to_owned()).collect(), text.to_owned());
+        let variants = vec![
+            // Without this one, the variant for `B` would be used.
+            variant(&["A", "B"], "x"),
+            variant(&["C"], "x"),
+            variant(&["B"], "y"),
+            variant(&[], "x"),
+        ];
+        let mut written = Written { groups: Vec::new(), variants, left_out: 0, missing: Vec::new(), is_modern: false };
+        written.remove_needless();
+        let left: Vec<String> = written.variants.iter().map(|v| v.0.join(" ")).collect();
+        assert_eq!(left, ["A B", "B", ""]);
     }
 }
