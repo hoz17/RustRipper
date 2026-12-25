@@ -12,8 +12,8 @@ State of 2026-12-25, version 0.0.2. Change this file together with the code.
 | Scripts of Mono games | Works, with few compile errors |
 | Scripts of IL2CPP games for ARM64 | Mostly readable, not free of errors |
 | Scripts of IL2CPP games for other processors | Only declarations |
-| Shaders with programs for Vulkan or Direct3D 11 | Readable HLSL, one variant for each pass. Not tried in the Unity editor yet |
-| Shaders with programs only for OpenGL or Metal | Only a skeleton with the properties |
+| Shaders with programs for Vulkan, OpenGL or Direct3D 11 | Readable HLSL, one variant for each pass. Not tried in the Unity editor yet |
+| Shaders with programs only for Metal | Only a skeleton with the properties |
 | Animation clips and controllers | Written as the game stores them, the Unity editor cannot use them yet |
 | Prefabs of user interfaces | Exported, but not shown in the 3D view |
 
@@ -33,13 +33,15 @@ Shaders of two Android games with programs for Vulkan, and of two Windows games 
 | | Android 1 | Android 2 | Windows 1 | Windows 2 |
 |---|---|---|---|---|
 | Passes with programs | 241 | 325 | 348 | 426 |
-| Decompiled | 236 | 320 | 345 | 424 |
+| Decompiled | 239 | 320 | 345 | 424 |
 | Errors of the HLSL compiler of Windows | 0 | 0 | 0 | 0 |
 | Programs whose results change when they are made readable | 0 | 0 | 0 | 0 |
 
-The five missing passes of each Android game read the former content of the target (2), or have no variant without instancing (3). The ones of the Windows games use rare instructions, such as writing to a texture.
+The missing passes of the Android games have no variant without instancing, or read the former content of the target. OpenGL has programs for some of them, which were only counted for the first game. The ones of the Windows games use rare instructions, such as writing to a texture.
 
 For Direct3D, the HLSL was also compiled again, and each kind of instruction occurs about as often as in the original programs. So the reader does not mistake one instruction for another.
+
+Of the 1 866 programs for OpenGL in the Android games, 1 846 can be read. The first game has the same shaders for Vulkan and OpenGL. With the same inputs, both forms give the same results for 424 of 468 programs. As far as checked, the others differ in the depth or the direction of the vertical axis, where the two systems are not the same.
 
 About half of the 603 errors come from the assemblies used for the check, which do not have the correct content, and not from the scripts.
 
@@ -76,6 +78,6 @@ Unity 2021.3 (IL2CPP, x64) was only tried for reading assets and declarations. P
 ## Next steps
 
 1. IL2CPP: the problems above, in the order of how many errors they cause, then unit tests for `arm64`
-2. Shaders: programs for OpenGL, and several variants
+2. Shaders: several variants, and programs for Metal
 3. Animations: the format of the editor
 4. A preview for user interfaces

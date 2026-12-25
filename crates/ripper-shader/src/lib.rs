@@ -3,6 +3,7 @@
 pub mod blob;
 pub mod dxbc;
 pub mod eval;
+pub mod glsl;
 pub mod hlsl;
 pub mod ir;
 pub mod lab;

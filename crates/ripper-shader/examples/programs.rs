@@ -43,6 +43,10 @@ fn main() -> ripper_io::Result<()> {
                 bytes += program.data.len();
                 if wanted.is_some() {
                     println!("{name} {platform:?} kind {} keywords {:?} channels {:?}", program.kind, program.keywords, program.channels);
+                    // The programs for OpenGL are texts.
+                    if program.kind < 9 {
+                        println!("{}", String::from_utf8_lossy(&program.data));
+                    }
                     for stage in 0..2 {
                         let Some(data) = spirv::stage(&program.data, stage).filter(|_| program.kind == 25) else { continue };
                         for i in spirv::instructions(data)? {

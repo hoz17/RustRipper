@@ -3,7 +3,7 @@
 //! A program is a container with the descriptions of its inputs and outputs, and the code. The code works with registers of
 //! four components without a type, so all of them are floating point numbers at first. `retype` finds better types later.
 
-use ripper_io::{Error, Result, UnityVersion};
+use ripper_io::{Error, Result};
 
 use crate::blob::{self, Field, Parameters, Program};
 use crate::ir::*;
@@ -17,7 +17,6 @@ mod operand {
     pub const INDEXABLE_TEMP: u32 = 3;
     pub const IMMEDIATE: u32 = 4;
     pub const SAMPLER: u32 = 6;
-    pub const RESOURCE: u32 = 7;
     pub const CONSTANT_BUFFER: u32 = 8;
     pub const CONSTANT_TABLE: u32 = 9;
     pub const PRIMITIVE_ID: u32 = 11;
@@ -105,7 +104,6 @@ struct Constants<'a> {
 struct Lifter<'a> {
     function: Function,
     parameters: &'a Parameters,
-    version: UnityVersion,
     is_fragment: bool,
     instructions: std::iter::Peekable<std::vec::IntoIter<Instruction>>,
     inputs: Vec<Element>,
@@ -122,9 +120,9 @@ struct Lifter<'a> {
 }
 
 /// Reads a vertex and a fragment program with their parameters.
-pub fn read(vertex: (&Program, &Parameters), fragment: (&Program, &Parameters), version: UnityVersion) -> Result<(Function, Function)> {
+pub fn read(vertex: (&Program, &Parameters), fragment: (&Program, &Parameters)) -> Result<(Function, Function)> {
     let read = |(program, parameters): (&Program, &Parameters), is_fragment, name: &str| {
-        lift(&program.data, parameters, version, is_fragment).map_err(|e| Error::new(format!("{name} program: {e}")))
+        lift(&program.data, parameters, is_fragment).map_err(|e| Error::new(format!("{name} program: {e}")))
     };
     Ok((read(vertex, false, "vertex")?, read(fragment, true, "fragment")?))
 }
@@ -138,7 +136,7 @@ fn unsupported(what: impl std::fmt::Display) -> Error {
     Error::new(format!("{what} is not supported"))
 }
 
-fn lift(data: &[u8], parameters: &Parameters, version: UnityVersion, is_fragment: bool) -> Result<Function> {
+fn lift(data: &[u8], parameters: &Parameters, is_fragment: bool) -> Result<Function> {
     // Unity writes a few numbers before the container.
     let start = data.windows(4).take(64).position(|w| w == b"DXBC").ok_or_else(|| Error::new("there is no code"))?;
     let data = &data[start..];
@@ -166,7 +164,6 @@ fn lift(data: &[u8], parameters: &Parameters, version: UnityVersion, is_fragment
     let mut lifter = Lifter {
         function: Function::default(),
         parameters,
-        version,
         is_fragment,
         instructions: Vec::new().into_iter().peekable(),
         inputs,

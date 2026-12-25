@@ -12,7 +12,9 @@ use crate::ir::Function;
 use crate::simplify::simplify;
 
 /// The graphics systems whose programs can be read, the best first
-const PLATFORMS: [i64; 2] = [VULKAN, DIRECT3D];
+const PLATFORMS: [i64; 5] = [VULKAN, DIRECT3D, OPENGL[0], OPENGL[1], OPENGL[2]];
+/// OpenGL ES 3, OpenGL for computers, and OpenGL ES 2
+const OPENGL: [i64; 3] = [9, 15, 5];
 /// Direct3D 11
 const DIRECT3D: i64 = 4;
 const VULKAN: i64 = 18;
@@ -376,13 +378,14 @@ impl Writer<'_> {
         add_common(pass.at("progVertex"), pass, &mut parameters);
         let (mut vertex, mut fragment) = match platform {
             VULKAN => crate::vulkan::read(&program, &parameters, self.version)?,
+            _ if OPENGL.contains(&platform) => crate::glsl::read(&program.data)?,
             // For Direct3D, each program has variants of its own.
             _ => {
                 let variant = choose(pass.at("progFragment"), platform, &names, Some(&variant.keywords));
                 let variant = variant.ok_or_else(|| Error::new("there is no variant of the fragment program"))?;
                 let (fragment, mut more) = self.read(&variant, index)?;
                 add_common(pass.at("progFragment"), pass, &mut more);
-                crate::dxbc::read((&program, &parameters), (&fragment, &more), self.version)?
+                crate::dxbc::read((&program, &parameters), (&fragment, &more))?
             }
         };
         let mut keywords: Vec<String> = variant.keywords.iter().filter_map(|k| names.names.get(k).cloned()).collect();

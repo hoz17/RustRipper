@@ -3,7 +3,7 @@
 use ripper_io::UnityVersion;
 use ripper_shader::blob::{Buffer, Field, Parameters, Program, Texture};
 use ripper_shader::simplify::simplify;
-use ripper_shader::{dxbc, eval, hlsl, smolv, spirv, vulkan};
+use ripper_shader::{dxbc, eval, glsl, hlsl, smolv, spirv, vulkan};
 
 /// Puts instructions together: the number of the instruction and its words
 fn module(instructions: &[(u32, &[u32])]) -> Vec<u8> {
@@ -377,8 +377,7 @@ fn direct3d_programs_become_readable() {
         ..parameters()
     };
     let (first, second) = (direct3d_vertex(), direct3d_fragment());
-    let version = UnityVersion::new(2022, 3, 0);
-    let (mut vertex, mut fragment) = dxbc::read((&first, &parameters), (&second, &parameters), version).unwrap();
+    let (mut vertex, mut fragment) = dxbc::read((&first, &parameters), (&second, &parameters)).unwrap();
     for function in [&mut vertex, &mut fragment] {
         let before = function.clone();
         simplify(function);
@@ -395,6 +394,89 @@ fn direct3d_programs_become_readable() {
     // Programs which are cut off are errors.
     for length in 0..first.data.len() {
         let damaged = Program { data: first.data[..length].to_vec(), kind: 17, channels: Vec::new(), keywords: Vec::new() };
-        assert!(dxbc::read((&damaged, &parameters), (&second, &parameters), version).is_err());
+        assert!(dxbc::read((&damaged, &parameters), (&second, &parameters)).is_err());
+    }
+}
+
+const OPENGL: &str = "#ifdef VERTEX
+#version 300 es
+#define UNITY_LOCATION(x) layout(location = x)
+#define UNITY_UNIFORM
+uniform vec4 hlslcc_mtx4x4unity_MatrixVP[4];
+layout(std140) uniform UnityPerMaterial {
+    UNITY_UNIFORM vec4 _MainTex_ST;
+    UNITY_UNIFORM vec4 Xhlslcc_UnusedX_Color;
+    UNITY_UNIFORM int _Count;
+};
+in highp vec4 in_POSITION0;
+in highp vec2 in_TEXCOORD0;
+out highp vec2 vs_TEXCOORD0;
+vec4 u_xlat0;
+int int_bitfieldInsert(int base, int insert, int offset, int bits) {
+    uint mask = uint(~(int(~0) << uint(bits)) << uint(offset));
+    return int((uint(base) & ~mask) | ((uint(insert) << uint(offset)) & mask));
+}
+float early(float a) { if (a < 0.0) return -a; a += 1.0; return a; }
+void main()
+{
+    u_xlat0 = in_POSITION0.yyyy * hlslcc_mtx4x4unity_MatrixVP[1];
+    u_xlat0 = hlslcc_mtx4x4unity_MatrixVP[0] * in_POSITION0.xxxx + u_xlat0;
+    u_xlat0 = hlslcc_mtx4x4unity_MatrixVP[2] * in_POSITION0.zzzz + u_xlat0;
+    gl_Position = u_xlat0 + hlslcc_mtx4x4unity_MatrixVP[3];
+    vs_TEXCOORD0.xy = in_TEXCOORD0.xy * _MainTex_ST.xy + _MainTex_ST.zw;
+    for(int i = 0 ; i<_Count ; i++) { if (i == 2) { continue; } vs_TEXCOORD0.x += early(float(int_bitfieldInsert(1, i, 1, 3))); }
+    return;
+}
+#endif
+#ifdef FRAGMENT
+#version 300 es
+precision highp float;
+#define UNITY_LOCATION(x) layout(location = x)
+vec4 hlslcc_FragCoord = vec4(gl_FragCoord.xyz, 1.0/gl_FragCoord.w);
+UNITY_LOCATION(0) uniform mediump sampler2D _MainTex;
+UNITY_LOCATION(1) uniform mediump sampler2DShadow hlslcc_zcmp_ShadowMap;
+in highp vec2 vs_TEXCOORD0;
+layout(location = 0) out mediump vec4 SV_Target0;
+vec4 u_xlat0;
+bvec2 u_xlatb0;
+void main()
+{
+    u_xlat0 = texture(_MainTex, vs_TEXCOORD0.xy);
+    u_xlatb0.xy = lessThan(u_xlat0.xyxx, vec4(0.5, 0.25, 0.0, 0.0)).xy;
+    if(((int(u_xlatb0.x) * int(0xffffffffu)))!=0){discard;}
+    vec3 txVec0 = vec3(hlslcc_FragCoord.xy,hlslcc_FragCoord.w);
+    u_xlat0.x = textureLod(hlslcc_zcmp_ShadowMap, txVec0, 0.0) * float(textureSize(_MainTex, 0).x);
+    SV_Target0 = u_xlatb0.y ? u_xlat0.xxxw : vec4(inversesqrt(u_xlat0.x));
+    return;
+}
+#endif
+";
+
+#[test]
+fn opengl_programs_become_readable() {
+    let (mut vertex, mut fragment) = glsl::read(OPENGL.as_bytes()).unwrap();
+    for function in [&mut vertex, &mut fragment] {
+        let before = function.clone();
+        simplify(function);
+        for seed in 0..20 {
+            let (a, b) = (eval::run(&before, seed).unwrap(), eval::run(function, seed).unwrap());
+            assert!(eval::is_same(&a, &b), "{a:?} became {b:?}");
+        }
+    }
+    let text = hlsl::write_pass(&vertex, &mut fragment);
+    for part in [
+        "cbuffer UnityPerMaterial\n{\n\tfloat4 _MainTex_ST;\n\tint _Count;\n};",
+        "\to.position = mul(unity_MatrixVP, float4(v.vertex.xyz, 1.0));\n",
+        "SamplerComparisonState sampler_ShadowMap;",
+        "_ShadowMap.SampleCmpLevelZero(sampler_ShadowMap, i.position.xy, i.position.w)",
+        "\t\tdiscard;\n",
+        "tex.GetDimensions(level, size.x, size.y, size.w);",
+        "textureSize(_MainTex, 0u)",
+    ] {
+        assert!(text.contains(part), "{part} is missing in {text}");
+    }
+    // Texts which are cut off are errors, or programs without the rest.
+    for length in 0..OPENGL.len() {
+        let _ = glsl::read(&OPENGL.as_bytes()[..length]);
     }
 }

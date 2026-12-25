@@ -182,6 +182,8 @@ impl Writer<'_> {
                 format!("{}({})", self.type_name(&value.ty), texts.join(", "))
             }
             Kind::Call(name, arguments) => format!("{name}({})", self.list(arguments, is_componentwise(name))),
+            // This is a function which `size_functions` writes.
+            Kind::Method(object, "size", arguments) => format!("textureSize({}, {})", self.expr(object), self.list(arguments, false)),
             Kind::Method(object, name, arguments) => {
                 format!("{}.{name}({})", self.with_level(object, PRIMARY), self.list(arguments, false))
             }
@@ -606,6 +608,7 @@ pub fn write_pass(vertex: &Function, fragment: &mut Function) -> String {
         write_structure("fout", &[(fragment, Storage::Output)], &mut text);
     }
     text.push_str(&write_globals(&[vertex, fragment]));
+    text.push_str(&size_functions(&[vertex, fragment]));
     let zero = ["v2f o = (v2f)0;".to_owned()];
     text.push_str(&write_function(vertex, "v2f vert(appdata v)", "v.", "o.", "return o;", &zero));
     text.push('\n');
@@ -631,6 +634,44 @@ pub fn write_pass(vertex: &Function, fragment: &mut Function) -> String {
     // Parameters are written without the name of the structure.
     for variable in fragment.variables.iter().filter(|v| v.storage == Storage::Input && is_parameter(v, Storage::Input)) {
         text = text.replace(&format!("i.{}", variable.name), &variable.name);
+    }
+    text
+}
+
+/// HLSL gives the size of a texture only in variables, so there is a function for each kind of texture whose size is used.
+fn size_functions(functions: &[&Function]) -> String {
+    fn find(value: &Expr, kinds: &mut Vec<TextureType>) {
+        if let Kind::Method(object, "size", _) = &value.kind
+            && let Type::Texture(kind) = object.ty
+            && !kinds.contains(&kind)
+        {
+            kinds.push(kind);
+        }
+        value.for_each(&mut |part| find(part, kinds));
+    }
+    let mut kinds = Vec::new();
+    for function in functions {
+        for_each_statement(&function.body, &mut |s| s.for_each_expr(&mut |e| find(e, &mut kinds)));
+    }
+    let mut text = String::new();
+    for kind in kinds {
+        let has_levels = !kind.is_multisampled && !kind.is_writable && kind.shape != Shape::Buffer;
+        let sizes = match kind.shape {
+            Shape::Line | Shape::Buffer => "size.x",
+            Shape::Plane | Shape::Cube => "size.x, size.y",
+            Shape::Volume => "size.x, size.y, size.z",
+        };
+        let elements = match kind.shape {
+            _ if !kind.is_array => "",
+            Shape::Line => ", size.y",
+            _ => ", size.z",
+        };
+        let (first, last) = if has_levels { ("level, ", ", size.w") } else { ("", if kind.is_multisampled { ", size.w" } else { "" }) };
+        let name = type_name(functions[0], &Type::Texture(kind));
+        let _ = write!(
+            text,
+            "uint4 textureSize({name} tex, uint level)\n{{\n\tuint4 size = 0;\n\ttex.GetDimensions({first}{sizes}{elements}{last});\n\treturn size;\n}}\n\n"
+        );
     }
     text
 }

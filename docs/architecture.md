@@ -83,7 +83,7 @@ Their sources and licenses are in [THIRD_PARTY.md](../THIRD_PARTY.md).
 
 1. `blob.rs` finds the program and the names of its parameters in the compressed data. Parts are only unpacked when they are needed, as some games have gigabytes of them.
 2. `smolv.rs` restores the SPIR-V code from the smaller form in which Unity stores it.
-3. `vulkan.rs` turns SPIR-V into the tree in `ir.rs`, with conditions and loops instead of jumps. It also removes what Unity adds for Vulkan, such as the mirrored position. `dxbc.rs` does the same for the code of Direct3D 11, which already has conditions and loops, but registers without types.
+3. `vulkan.rs` turns SPIR-V into the tree in `ir.rs`, with conditions and loops instead of jumps. It also removes what Unity adds for Vulkan, such as the mirrored position. `dxbc.rs` does the same for the code of Direct3D 11, which already has conditions and loops, but registers without types. `glsl/` reads the texts for OpenGL, and puts functions into the places where they are used.
 4. `split.rs` gives each value a variable of its own. `retype.rs` finds the types of the ones which were registers. `simplify.rs` puts values where they are used, and `tidy.rs` finds functions such as `mul`, `lerp` and `normalize` in the calculations.
 5. `hlsl.rs` writes the tree as text.
 
