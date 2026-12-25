@@ -12,7 +12,8 @@ State of 2026-12-25, version 0.0.2. Change this file together with the code.
 | Scripts of Mono games | Works, with few compile errors |
 | Scripts of IL2CPP games for ARM64 | Mostly readable, not free of errors |
 | Scripts of IL2CPP games for other processors | Only declarations |
-| Shaders | Only a skeleton with the properties |
+| Shaders with Vulkan programs | Readable HLSL, one variant for each pass. Not tried in the Unity editor yet |
+| Shaders with programs only for Direct3D, OpenGL or Metal | Only a skeleton with the properties |
 | Animation clips and controllers | Written as the game stores them, the Unity editor cannot use them yet |
 | Prefabs of user interfaces | Exported, but not shown in the 3D view |
 
@@ -26,6 +27,17 @@ Measured with one game of each kind, so other games can give other results.
 | Read without gaps | 220 224 | 115 677 (88.3 %) |
 | The same for the code of the game itself | all | 7 251 of 7 444 (97.4 %) |
 | Compile errors | 195 in 6 171 files | 603 in 798 files of the game itself |
+
+Shaders of two Android games with Vulkan programs:
+
+| | First game | Second game |
+|---|---|---|
+| Passes with programs | 241 | 325 |
+| Decompiled | 236 | 320 |
+| Errors of the HLSL compiler of Windows | 0 | 0 |
+| Programs whose results change when they are made readable | 0 | 0 |
+
+The five missing passes of each game read the former content of the target (2), or have no variant without instancing (3).
 
 About half of the 603 errors come from the assemblies used for the check, which do not have the correct content, and not from the scripts.
 
@@ -49,6 +61,11 @@ Unity 2021.3 (IL2CPP, x64) was only tried for reading assets and declarations. P
 - `switch` statements for texts can contain a call of `ComputeStringHash`, which is not in the project.
 - The keywords `__reftype` and `__arglist` are not supported. Five methods in the test game use them.
 
+**Shaders**
+
+- Only the variant with the fewest keywords is written. The others are missing, and so are geometry and tessellation programs.
+- The text uses its own declarations instead of the include files of Unity.
+
 **Export**
 
 - Lighting data and materials which come with Unity are not always connected to the ones of the editor.
@@ -57,6 +74,6 @@ Unity 2021.3 (IL2CPP, x64) was only tried for reading assets and declarations. P
 ## Next steps
 
 1. IL2CPP: the problems above, in the order of how many errors they cause, then unit tests for `arm64`
-2. Shaders: decompile the programs
+2. Shaders: programs for OpenGL and Direct3D, and several variants
 3. Animations: the format of the editor
 4. A preview for user interfaces

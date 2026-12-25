@@ -435,7 +435,7 @@ impl Project {
             FileKind::Video => read_video(&self.game, main).map(|(_, data)| data),
             FileKind::Font => Ok(self.game.read(main)?.at("m_FontData").as_bytes().cloned().unwrap_or_default()),
             FileKind::Text => text_bytes(&self.game, main),
-            FileKind::Shader => text(crate::shader::placeholder(&self.game.read(main)?)),
+            FileKind::Shader => text(crate::shader::source(&self.game.read(main)?, self.game.version_of(main))),
             _ => text(self.yaml(index)?),
         }
     }

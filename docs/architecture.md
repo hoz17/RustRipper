@@ -9,6 +9,7 @@ Each crate only knows those above it.
 | `ripper-io` | Reads files: folders and archives, asset bundles, serialized files, and the values of objects |
 | `ripper-core` | Knows what assets are: converts images, sounds, meshes and so on, and arranges everything as a Unity project |
 | `ripper-code` | Reads the code of a game and turns it into C# |
+| `ripper-shader` | Turns compiled shaders into ShaderLab and HLSL |
 | `rustripper` | The window (`RustRipper`) and the command line (`rustripper-cli`) |
 
 `ripper-core` does not depend on `ripper-code`. It has two traits instead, which `ripper-code` implements:
@@ -60,6 +61,7 @@ The window uses [egui](https://github.com/emilk/egui), which draws everything ag
 - `viewer/mod.rs` loads the content of a file in another thread. The viewers in `viewer/` only draw it.
 - `export_window.rs` writes in another thread, which can be cancelled.
 - `settings_window.rs` changes the `Preferences`. `App::apply_preferences` notices changes, uses them and saves the file, so nothing else has to.
+- `update.rs` finds and installs new versions. It uses the functions of Windows for downloads, because the libraries for encrypted connections in Rust need a C compiler. The files are replaced by the thread of the window, so closing the window cannot stop this in the middle.
 
 The choices about opening and exporting are in `ripper_core::options`, because the command line has them too. A new choice needs an entry there, a line in `settings_window.rs`, a name in `preferences.rs` and an option in `cli.rs`.
 
@@ -74,3 +76,17 @@ Texts for the user are written in both languages where they are used: `words.pic
 | `ripper-core/data/vorbis_headers.bin.z` | Headers which FMOD leaves out of Vorbis sounds |
 
 Their sources and licenses are in [THIRD_PARTY.md](../THIRD_PARTY.md).
+
+## Shaders
+
+`ripper_shader::lab::write` writes the text of a shader. For the programs of a pass, these steps follow each other:
+
+1. `blob.rs` finds the program and the names of its parameters in the compressed data. Parts are only unpacked when they are needed, as some games have gigabytes of them.
+2. `smolv.rs` restores the SPIR-V code from the smaller form in which Unity stores it.
+3. `vulkan.rs` turns SPIR-V into the tree in `ir.rs`, with conditions and loops instead of jumps. It also removes what Unity adds for Vulkan, such as the mirrored position.
+4. `split.rs` gives each value a variable of its own. `simplify.rs` puts values where they are used, and `tidy.rs` finds functions such as `mul`, `lerp` and `normalize` in the calculations.
+5. `hlsl.rs` writes the tree as text.
+
+Another kind of program needs only another reader for step 3.
+
+`eval.rs` runs a tree with made-up inputs. The example `shaders` uses it to compare each program before and after step 4: `cargo run --release -p ripper-shader --example shaders -- <game> <folder>`. It also writes each program as a file, which an HLSL compiler can check.
