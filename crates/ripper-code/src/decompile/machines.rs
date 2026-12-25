@@ -15,6 +15,9 @@ pub enum Machine {
     Async,
 }
 
+/// How many jumps can be between the values of a joined `return` and itself
+const MAX_JUMPS: usize = 16;
+
 /// A method which only creates and starts another object
 pub struct Creation {
     pub kind: Machine,
@@ -334,6 +337,133 @@ fn finally_method(statement: &Stmt) -> Option<&Arc<MethodRef>> {
 }
 
 /// Turns the code of `MoveNext` back into a method with `yield return`. The function gives the code of other methods of the class.
+/// Puts nodes together which always run after each other.
+fn join_chains(graph: &mut Graph) {
+    let mut before = vec![0u32; graph.nodes.len()];
+    before[0] = 1;
+    graph.nodes.iter().for_each(|n| n.end.targets().into_iter().for_each(|t| before[t] += 1));
+    for index in 0..graph.nodes.len() {
+        while let End::Jump(next) = graph.nodes[index].end
+            && next != index
+            && before[next] == 1
+            && graph.nodes[next].scope == graph.nodes[index].scope
+        {
+            let statements = std::mem::take(&mut graph.nodes[next].statements);
+            // The other node cannot be reached anymore.
+            let end = std::mem::replace(&mut graph.nodes[next].end, End::Return(None));
+            before[next] = 0;
+            graph.nodes[index].statements.extend(statements);
+            graph.nodes[index].end = end;
+        }
+    }
+}
+
+/// Gives each branch its own `return true;` or `return false;` again, which compilers join at the end:
+/// `result = 1; goto end; … end: return result != 0;`
+fn separate_results(graph: &mut Graph) {
+    join_chains(graph);
+    let is_state = |s: &Stmt| matches!(s, Stmt::Expr(Expr::Assign(None, target, _)) if state_field(target));
+    let is_simple = |s: &Stmt| is_state(s) || variable_assignment(s).is_some_and(|(_, value)| super::stack::is_pure(value));
+    let is_open = |value: &Expr| evaluate_with(value, &|_| None).is_none();
+    // Each round goes back by one jump.
+    for _ in 0..MAX_JUMPS {
+        // The new state can be joined too.
+        let is_open_state = |s: &Stmt| matches!(s, Stmt::Expr(Expr::Assign(None, _, value)) if is_state(s) && is_open(value));
+        let is_joined = |n: &Node| {
+            matches!(&n.end, End::Return(Some(value)) if is_open(value) || n.statements.iter().any(is_open_state))
+                && n.statements.iter().all(is_simple)
+        };
+        let ends: HashMap<NodeId, Node> =
+            graph.nodes.iter().enumerate().filter(|(_, n)| is_joined(n)).map(|(i, n)| (i, n.clone())).collect();
+        let mut has_changed = false;
+        for node in &mut graph.nodes {
+            if let End::Jump(next) = node.end
+                && let Some(end) = ends.get(&next)
+            {
+                node.statements.extend(end.statements.iter().cloned());
+                node.end = end.end.clone();
+                has_changed = true;
+            }
+            let End::Return(Some(value)) = &mut node.end else { continue };
+            let mut known: HashMap<VarId, i64> = HashMap::new();
+            let number_of = |value: &Expr, known: &HashMap<VarId, i64>| {
+                evaluate_with(value, &|part| if let Expr::Variable(v) = part { known.get(v).copied() } else { None })
+            };
+            for statement in &mut node.statements {
+                if let Some((variable, value)) = variable_assignment(statement) {
+                    match number_of(value, &known) {
+                        Some(number) => _ = known.insert(variable, number),
+                        None => _ = known.remove(&variable),
+                    }
+                } else if let Stmt::Expr(Expr::Assign(None, target, value)) = statement
+                    && state_field(target)
+                    && let Some(number) = number_of(value, &known)
+                {
+                    **value = Expr::int(number as i32);
+                }
+            }
+            if let Some(number) = number_of(value, &known) {
+                *value = Expr::int(number as i32);
+            }
+        }
+        if !has_changed {
+            break;
+        }
+    }
+    decide_by_state(graph);
+}
+
+/// Some iterators return whether they were started with a certain state: `return state == 0;`
+fn decide_by_state(graph: &mut Graph) {
+    let variables = state_variables(&graph.nodes);
+    let changes = graph.nodes.iter().flat_map(|n| &n.statements).filter_map(state_change);
+    let mut states: Vec<i64> = changes.filter(|s| *s > 0).chain([0]).collect();
+    states.sort_unstable();
+    states.dedup();
+    let known = |state: i64| move |part: &Expr| matches!(part, Expr::Variable(v) if variables.contains(v)).then_some(state);
+    // The values which each `return` can have
+    let mut results: HashMap<NodeId, Vec<i64>> = HashMap::new();
+    for state in states {
+        let known = known.clone()(state);
+        let mut seen = vec![false; graph.nodes.len()];
+        let mut open = vec![0];
+        while let Some(index) = open.pop() {
+            if std::mem::replace(&mut seen[index], true) {
+                continue;
+            }
+            let node = &graph.nodes[index];
+            match &node.end {
+                End::Branch(condition, yes, no) => match evaluate_with(condition, &known) {
+                    Some(value) => open.push(if value != 0 { *yes } else { *no }),
+                    None => open.extend([*yes, *no]),
+                },
+                End::Switch(value, cases, other) => match evaluate_with(value, &known) {
+                    Some(value) => open.push(cases.iter().find(|(label, _)| label.as_int() == Some(value)).map_or(*other, |c| c.1)),
+                    None => open.extend(node.end.targets()),
+                },
+                End::Return(Some(value)) if value.as_int().is_none() => {
+                    let assigned = |v: VarId| node.statements.iter().rev().filter_map(variable_assignment).find(|(o, _)| *o == v);
+                    let result = evaluate_with(value, &|part| match part {
+                        Expr::Variable(v) => match assigned(*v) {
+                            Some((_, value)) => evaluate_with(value, &known),
+                            None => known(part),
+                        },
+                        _ => None,
+                    });
+                    // Two different numbers mean that it is not known.
+                    results.entry(index).or_default().extend(result.map_or(vec![0, 1], |r| vec![r]));
+                }
+                end => open.extend(end.targets()),
+            }
+        }
+    }
+    for (index, values) in results {
+        if values.iter().all(|v| *v == values[0]) {
+            graph.nodes[index].end = End::Return(Some(Expr::int(values[0] as i32)));
+        }
+    }
+}
+
 pub fn restore_iterator(graph: &mut Graph, context: &mut Context, read: &mut dyn FnMut(&mut Context, &MethodRef) -> Option<Graph>) -> bool {
     // Exceptions only stop the iterator.
     for index in 0..graph.nodes.len() {
@@ -343,6 +473,7 @@ pub fn restore_iterator(graph: &mut Graph, context: &mut Context, read: &mut dyn
             unwrap_try(graph, index);
         }
     }
+    separate_results(graph);
     let first = follow(graph, 0);
     let mut resumes = Vec::new();
     for (index, node) in graph.nodes.iter().enumerate() {
@@ -364,7 +495,12 @@ pub fn restore_iterator(graph: &mut Graph, context: &mut Context, read: &mut dyn
             matches!(s, Stmt::Expr(Expr::Assign(None, target, _))
             if matches!(&**target, Expr::Field(Some(o), f) if **o == Expr::This && is_current(&f.name)))
         });
-        let Some(position) = position else { return false };
+        let Some(position) = position else {
+            if std::env::var_os("RIPPER_MACHINE").is_some() {
+                eprintln!("FAIL 1");
+            }
+            return false;
+        };
         if let Stmt::Expr(Expr::Assign(_, _, value)) = std::mem::replace(&mut node.statements[position], Stmt::YieldBreak) {
             node.statements[position] = Stmt::YieldReturn(*value);
         }
@@ -373,7 +509,7 @@ pub fn restore_iterator(graph: &mut Graph, context: &mut Context, read: &mut dyn
         graph.nodes[pair[0]].end = End::Jump(pair[1]);
     }
     let is_reachable = graph.is_reachable();
-    for (node, is_reachable) in graph.nodes.iter_mut().zip(is_reachable) {
+    for (index_of, (node, is_reachable)) in graph.nodes.iter_mut().zip(is_reachable).enumerate() {
         if let End::Return(Some(value)) = &node.end {
             // Anything else than a constant cannot be a part of an iterator.
             if !is_reachable {
@@ -383,6 +519,9 @@ pub fn restore_iterator(graph: &mut Graph, context: &mut Context, read: &mut dyn
             if value.as_int() != Some(0) {
                 if value.as_int() == Some(1) {
                     continue;
+                }
+                if std::env::var_os("RIPPER_MACHINE").is_some() {
+                    eprintln!("FAIL value {index_of:?} {value:?}");
                 }
                 return false;
             }
@@ -412,6 +551,61 @@ pub fn uses_state(value: &Expr) -> bool {
 }
 
 /// Puts `finally` blocks back which are in separate methods.
+/// The place of the call which leaves the protected part
+fn call_of(node: &Node, method: &str) -> Option<usize> {
+    node.statements.iter().position(|s| finally_method(s).is_some_and(|m| &*m.name == method))
+}
+
+/// The nodes from the start of a protected part up to the calls of its method
+fn protected_nodes(graph: &Graph, start: NodeId, method: &str) -> Vec<NodeId> {
+    let mut members = vec![start];
+    let mut place = 0;
+    while let Some(&member) = members.get(place) {
+        place += 1;
+        if call_of(&graph.nodes[member], method).is_none() {
+            for target in graph.nodes[member].end.targets() {
+                if !members.contains(&target) {
+                    members.push(target);
+                }
+            }
+        }
+    }
+    members
+}
+
+/// Finds the statement which starts a protected part by changing the state.
+/// The state is also set again after each `yield return` in this part, and compilers can use the same code for both.
+fn find_protected(graph: &mut Graph, state: i64, method: &str) -> Option<(NodeId, usize)> {
+    let is_reachable = graph.is_reachable();
+    let is_pause = |node: &Node| {
+        node.statements.iter().any(|s| matches!(s, Stmt::YieldReturn(_)))
+            && node.statements.iter().rev().find_map(state_change).is_some_and(|s| s > 0)
+    };
+    let mut shared = None;
+    for node in (0..graph.nodes.len()).filter(|&n| is_reachable[n]) {
+        let Some(position) = graph.nodes[node].statements.iter().position(|s| state_change(s) == Some(state)) else { continue };
+        let before: Vec<NodeId> =
+            (0..graph.nodes.len()).filter(|&n| is_reachable[n] && graph.nodes[n].end.targets().contains(&node)).collect();
+        if position > 0 || !before.iter().any(|&n| is_pause(&graph.nodes[n])) {
+            return Some((node, position));
+        }
+        let members = protected_nodes(graph, node, method);
+        let entries: Vec<NodeId> = before.into_iter().filter(|n| !members.contains(n)).collect();
+        if shared.is_none() && !entries.is_empty() {
+            shared = Some((node, entries));
+        }
+    }
+    let (node, entries) = shared?;
+    let rest = split_node(graph, node, 1);
+    let start = graph.nodes.len();
+    let copy = graph.nodes[node].clone();
+    graph.nodes.push(Node { end: End::Jump(rest), ..copy });
+    for entry in entries {
+        graph.nodes[entry].end.targets_mut().into_iter().filter(|t| **t == node).for_each(|t| *t = start);
+    }
+    Some((start, 0))
+}
+
 fn restore_finally(graph: &mut Graph, context: &mut Context, read: &mut dyn FnMut(&mut Context, &MethodRef) -> Option<Graph>) {
     let mut methods: Vec<Arc<MethodRef>> = Vec::new();
     for node in &graph.nodes {
@@ -425,37 +619,24 @@ fn restore_finally(graph: &mut Graph, context: &mut Context, read: &mut dyn FnMu
     methods.sort_by_key(|m| number(m));
     for method in methods {
         let state = -2 - number(&method);
-        let is_reachable = graph.is_reachable();
-        let start = (0..graph.nodes.len()).filter(|&n| is_reachable[n]).find_map(|n| {
-            // After `yield return` the state is set again.
-            let position = graph.nodes[n].statements.iter().position(|s| state_change(s) == Some(state))?;
-            let is_resumed = graph.nodes.iter().any(|other| matches!(other.statements.last(), Some(Stmt::Expr(_)) if false)
-                || matches!(other.end, End::Jump(t) if t == n && position == 0 && other.statements.iter().any(|s| matches!(s, Stmt::YieldReturn(_)))
-                    && other.statements.iter().rev().find_map(state_change).is_some_and(|s| s > 0)));
-            (!is_resumed).then_some((n, position))
-        });
+        let start = find_protected(graph, state, &method.name);
+        if std::env::var_os("RIPPER_MACHINE").is_some() {
+            eprintln!("FINALLY {} start {start:?}", method.name);
+            for (i, n) in graph.nodes.iter().enumerate() {
+                eprintln!("  {i} [{}]: {}", n.scope, super::short(&format!("{:?} => {:?}", n.statements, n.end)));
+            }
+        }
         let Some((index, position)) = start else { continue };
         let Some(code) = read(context, &method) else { continue };
         let outer = graph.nodes[index].scope;
         let body = split_node(graph, index, position);
-        // The ends of the protected part
-        let mut members = vec![body];
-        let mut place = 0;
         let scope = graph.scopes.len();
         graph.scopes.push(outer);
-        while place < members.len() {
-            let member = members[place];
-            place += 1;
-            let end = graph.nodes[member].statements.iter().position(|s| finally_method(s).is_some_and(|m| m.name == method.name));
-            if let Some(end) = end {
+        let members = protected_nodes(graph, body, &method.name);
+        for &member in &members {
+            if let Some(end) = call_of(&graph.nodes[member], &method.name) {
                 split_node(graph, member, end + 1);
                 graph.nodes[member].statements.pop();
-            } else {
-                for target in graph.nodes[member].end.targets() {
-                    if !members.contains(&target) {
-                        members.push(target);
-                    }
-                }
             }
         }
         for member in members {
@@ -726,4 +907,49 @@ pub fn restore_awaits(context: &mut Context, graph: &mut Graph) -> bool {
         }
     }
     has_changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn field(name: &str) -> Expr {
+        let field = FieldRef { owner: Type::OBJECT, name: name.into(), id: None, field_type: Type::OBJECT, is_static: false };
+        Expr::Field(Some(Box::new(Expr::This)), Arc::new(field))
+    }
+
+    fn node(statements: Vec<(Expr, Expr)>, end: End) -> Node {
+        let statements = statements.into_iter().map(|(target, value)| Stmt::Expr(Expr::Assign(None, Box::new(target), Box::new(value))));
+        Node { statements: statements.collect(), end, offset: 0, scope: 0 }
+    }
+
+    fn is(op: BinaryOp, a: Expr, b: i32) -> Expr {
+        Expr::Binary(op, Box::new(a), Box::new(Expr::int(b)))
+    }
+
+    #[test]
+    fn joined_results_belong_to_their_branches() {
+        let state = || field("<>1__state");
+        let variable = Expr::Variable;
+        // `state` is in the variable 0, the next state in 1 and the result in 2.
+        let mut graph = Graph {
+            nodes: vec![
+                node(vec![(variable(0), state())], End::Branch(is(BinaryOp::Equal, variable(0), 0), 1, 2)),
+                node(vec![(field("<>2__current"), Expr::NULL), (variable(1), Expr::int(7))], End::Jump(3)),
+                node(Vec::new(), End::Branch(is(BinaryOp::Equal, variable(0), 7), 4, 5)),
+                node(vec![(state(), variable(1)), (variable(2), Expr::int(1))], End::Jump(6)),
+                node(vec![(state(), Expr::int(-1))], End::Return(Some(is(BinaryOp::Equal, variable(0), 0)))),
+                node(vec![(variable(2), Expr::int(0))], End::Jump(6)),
+                node(Vec::new(), End::Return(Some(is(BinaryOp::NotEqual, variable(2), 0)))),
+            ],
+            scopes: vec![0],
+        };
+        separate_results(&mut graph);
+        let result = |node: usize| match &graph.nodes[node].end {
+            End::Return(Some(value)) => value.as_int(),
+            _ => None,
+        };
+        assert_eq!((result(1), result(4), result(5)), (Some(1), Some(0), Some(0)));
+        assert_eq!(graph.nodes[1].statements.iter().rev().find_map(state_change), Some(7));
+    }
 }

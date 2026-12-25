@@ -367,11 +367,42 @@ impl Polisher<'_, '_> {
             return false;
         }
         let mut body = body.clone();
+        let mut uses = uses;
+        let reads_of = |body: &[Stmt], name: VarId| {
+            let mut result = 0;
+            visit_block(body, &mut |part| {
+                if let Expr::Call(Some(target), method, _) | Expr::Property(Some(target), method, _) = part
+                    && method.name.rsplit('.').next() == Some("get_Current")
+                    && is_variable(bare(target), name)
+                {
+                    result += 1;
+                }
+            });
+            result
+        };
+        if uses == 1 && reads_of(&body, enumerator) == 0 {
+            // The elements can come from a copy of the enumerator.
+            let copy = body.iter().enumerate().find_map(|(place, statement)| {
+                let (copy, value) = variable_assignment(statement)?;
+                is_variable(bare(value), enumerator).then_some((place, copy))
+            });
+            let Some((place, copy)) = copy else { return false };
+            uses = reads_of(&body[place + 1..], copy);
+            if uses == 0 || self.total(copy) != uses + 1 || self.context.is_parameter(copy) {
+                return false;
+            }
+            body.remove(place);
+            transform_block(&mut body, &mut |part| {
+                if is_variable(part, copy) {
+                    *part = Expr::Variable(enumerator);
+                }
+            });
+        }
         let element = self.current_type(value, &collection);
         let mut variable = None;
         // Other statements can be in front of it.
         let place = body.iter().position(|s| variable_assignment(s).is_some_and(|(_, v)| is_use(bare(v), "get_Current"))).unwrap_or(0);
-        if let Some((first, value)) = body.get(place).and_then(variable_assignment) {
+        if let Some((first, value)) = body.get(place).and_then(variable_assignment).filter(|_| uses == 1) {
             let of = match value {
                 Expr::Cast(of, inner) if is_use(inner, "get_Current") => Some(of.clone()),
                 other if is_use(other, "get_Current") => Some(self.context.type_of(other)),

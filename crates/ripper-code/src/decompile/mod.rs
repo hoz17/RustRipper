@@ -216,7 +216,19 @@ impl Decompiler {
     }
 
     fn restore_machine(&self, context: &mut Context, creation: &machines::Creation, method: &MethodRef) -> Option<Graph> {
-        let (mut graph, _) = self.read_graph(context, method).ok()?;
+        let read = self.read_graph(context, method);
+        if std::env::var_os("RIPPER_MACHINE").is_some() {
+            match &read {
+                Err(error) => eprintln!("MACHINE {}: {error}", self.code.get(self.code.definition(&creation.machine)?).name),
+                Ok((graph, _)) => {
+                    eprintln!("MACHINE {}: read", self.code.get(self.code.definition(&creation.machine)?).name);
+                    for (i, n) in graph.nodes.iter().enumerate() {
+                        eprintln!("  {i} [{}]: {}", n.scope, short(&format!("{:?} => {:?}", n.statements, n.end)));
+                    }
+                }
+            }
+        } // DEBUG
+        let (mut graph, _) = read.ok()?;
         match creation.kind {
             Machine::Async => {
                 machines::restore_async(context, &mut graph);
@@ -542,4 +554,30 @@ fn take_constructor_call(block: &mut Block) -> Option<ConstructorCall> {
     })?;
     let Stmt::Expr(Expr::Call(Some(target), method, arguments)) = block.remove(position) else { return None };
     Some(ConstructorCall { is_base: *target == Expr::Base, method, arguments, position })
+}
+
+/// DEBUG
+pub fn short(text: &str) -> String {
+    let mut result = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("FieldRef {").or_else(|| rest.find("MethodRef {")) {
+        result.push_str(&rest[..start]);
+        let part = &rest[start..];
+        let name = part.split("name: \"").nth(1).and_then(|n| n.split('"').next()).unwrap_or("?");
+        result.push_str(name);
+        let mut depth = 0;
+        let end = part.char_indices().find(|(_, c)| match c {
+            '{' => {
+                depth += 1;
+                false
+            }
+            '}' => {
+                depth -= 1;
+                depth == 0
+            }
+            _ => false,
+        });
+        rest = end.map_or("", |(e, _)| &part[e + 1..]);
+    }
+    result + rest
 }
