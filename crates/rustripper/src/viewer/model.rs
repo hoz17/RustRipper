@@ -64,17 +64,27 @@ impl Camera {
         glam::camera::lh::proj::opengl::perspective(0.8, aspect.max(0.01), near, self.distance + self.radius * 4.0)
     }
 
+    /// Turns the model like a ball under the pointer: its front follows the drag, so the camera goes the other way.
+    fn turn(&mut self, drag: Vec2) {
+        self.yaw -= drag.x * 0.008;
+        self.pitch = (self.pitch + drag.y * 0.008).clamp(-1.55, 1.55);
+    }
+
+    /// Moves the model with the pointer.
+    fn shift(&mut self, drag: Vec2, height: f32) {
+        let forward = -self.direction();
+        let right = Vec3::Y.cross(forward).normalize_or_zero();
+        let up = forward.cross(right);
+        let scale = self.distance * 0.85 / height.max(1.0);
+        self.center += (up * drag.y - right * drag.x) * scale;
+    }
+
     fn handle_input(&mut self, ui: &Ui, response: &egui::Response) {
         let drag = response.drag_delta();
         if response.dragged_by(egui::PointerButton::Primary) && !ui.input(|i| i.modifiers.shift) {
-            self.yaw += drag.x * 0.008;
-            self.pitch = (self.pitch + drag.y * 0.008).clamp(-1.55, 1.55);
+            self.turn(drag);
         } else if drag != Vec2::ZERO {
-            let forward = -self.direction();
-            let right = Vec3::Y.cross(forward).normalize_or_zero();
-            let up = forward.cross(right);
-            let scale = self.distance * 0.85 / response.rect.height().max(1.0);
-            self.center += (up * drag.y - right * drag.x) * scale;
+            self.shift(drag, response.rect.height());
         }
         if response.hovered() {
             let scroll = ui.input(|i| i.smooth_scroll_delta().y);
@@ -384,6 +394,29 @@ fn bytes<T: Copy>(values: &[T]) -> &[u8] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_model_follows_the_pointer() {
+        for (yaw, pitch) in [(0.0, 0.0), (0.6, 0.35), (2.5, -0.7), (-1.8, 1.1)] {
+            let camera = || Camera { yaw, pitch, ..Camera::around(Vec3::splat(-1.0), Vec3::ONE) };
+            let front = camera().direction();
+            // The place in a window with 100 x 100 points, whose y axis goes down.
+            let place = |camera: &Camera, point: Vec3| {
+                let point = (camera.projection(1.0) * camera.view()).project_point3(point);
+                Vec2::new(point.x, -point.y) * 50.0
+            };
+            for drag in [Vec2::new(10.0, 0.0), Vec2::new(-10.0, 0.0), Vec2::new(0.0, 10.0), Vec2::new(0.0, -10.0)] {
+                let mut turned = camera();
+                turned.turn(drag);
+                let way = place(&turned, front) - place(&camera(), front);
+                assert!(way.dot(drag) > 0.0, "turned by {drag:?} at {yaw} {pitch}: {way:?}");
+                let mut shifted = camera();
+                shifted.shift(drag, 100.0);
+                let way = place(&shifted, Vec3::ZERO) - place(&camera(), Vec3::ZERO);
+                assert!((way - drag).length() < 0.2, "moved by {drag:?} at {yaw} {pitch}: {way:?}");
+            }
+        }
+    }
 
     #[test]
     fn the_whole_model_is_in_view() {
