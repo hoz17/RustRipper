@@ -25,11 +25,20 @@ RustRipper opens Unity games, shows their files in the app, and exports them to 
 - Shaders for Metal were only tried with files which Unity built for iOS, not with a published game.
 - Animation clips and controllers are written in the format of the Unity editor, but were not opened in it yet. The app shows them as text.
 - IL2CPP games for other processors than ARM64 only get declarations without method bodies.
-- The app is only tested on Windows.
+- Videos are only played on Windows. Other systems can export them.
 
 ## Download
 
-The [releases](https://github.com/hoz17/RustRipper/releases) contain a zip file for Windows x64. Unpack it and start `RustRipper.exe`. The program is not signed, so Windows may show a warning at the first start.
+The [releases](https://github.com/hoz17/RustRipper/releases) have a file for each kind of computer. Unpack it and start `RustRipper`.
+
+| File | Computer |
+|---|---|
+| `RustRipper-<version>.zip` | Windows 10 or 11, x64. This is the right one for most computers. |
+| `RustRipper-<version>-windows-x86.zip` | Windows 10, 32 bits. Games with more than 2.6 GB of files need the version for x64. |
+| `RustRipper-<version>-windows-arm64.zip` | Windows 11 on ARM. It is built with the others, but nobody has tried it on such a computer yet. |
+| `RustRipper-<version>-macos-arm64.zip` | macOS on Apple silicon |
+
+The programs are not signed, so the system may show a warning at the first start. If macOS does not open the app, run `xattr -dr com.apple.quarantine RustRipper.app` in its folder.
 
 ## Build
 

@@ -37,6 +37,9 @@ internal static class Program
 
     private static int Main(string[] args)
     {
+        Console.OutputEncoding = new UTF8Encoding(false);
+        // Without `..`, because paths are compared
+        args[0] = Path.GetFullPath(args[0]);
         string assets = Path.Combine(args[0], "Assets");
         string data = args[1];
         var parallel = new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, int.Parse(args[2])) };
@@ -157,7 +160,7 @@ internal sealed class Project
         }
         var options = new CSharpParseOptions(LanguageVersion.CSharp9, DocumentationMode.None, SourceCodeKind.Regular, symbols);
         m_Options = options;
-        m_Generators = FindGenerators(Path.Combine(data, "Tools/BuildPipeline/Unity.SourceGenerators"));
+        m_Generators = FindGenerators(FindFolder(data, "Tools/BuildPipeline/Unity.SourceGenerators", "../BuildPipeline/Unity.SourceGenerators"));
         Parallel.ForEach(scripts.Where(File.Exists), parallel, file =>
         {
             byte[] bytes = File.ReadAllBytes(file);
@@ -198,12 +201,18 @@ internal sealed class Project
         return path.Contains("/Assembly-CSharp-firstpass/") || path.Contains("/Assets/Plugins/") ? "Assembly-CSharp-firstpass" : "Assembly-CSharp";
     }
 
+    /// <summary>The first of some folders which exists. The editor for the Mac has other ones.</summary>
+    private static string FindFolder(string data, params string[] places)
+    {
+        return places.Select(p => Path.Combine(data, p)).FirstOrDefault(Directory.Exists) ?? Path.Combine(data, places[0]);
+    }
+
     /// <summary>The modules of the engine which the project does not use, like `UnityEngine.VehiclesModule`. Unity hides them.</summary>
     private static HashSet<string> UnusedModules(string assets, string data)
     {
         const string Prefix = "com.unity.modules.";
         var unused = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        string packages = Path.Combine(data, "Resources/PackageManager/BuiltInPackages");
+        string packages = FindFolder(data, "Resources/PackageManager/BuiltInPackages", "../PackageManager/BuiltInPackages");
         string manifest = Path.Combine(assets, "../Packages/manifest.json");
         if (!Directory.Exists(packages) || !File.Exists(manifest))
         {

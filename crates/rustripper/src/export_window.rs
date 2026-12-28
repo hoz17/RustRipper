@@ -51,6 +51,20 @@ impl ExportWindow {
         Self { scope, files, counts, excluded, folder, state: State::Choosing, wants_settings: false }
     }
 
+    /// Shows the end of an export for pictures: without errors, with repaired ones, with errors which are left, without an editor.
+    #[cfg(feature = "screenshots")]
+    pub fn show_example(&mut self, number: usize) {
+        let left = vec!["Assets/Scripts/Game/Player.cs(12,5): error CS0103: The name 'x' does not exist".to_owned(); 3 * (number / 2)];
+        let version = "6000.3.16f1".parse().unwrap_or_default();
+        let check = match number {
+            0 => Check::Done(ripper_code::repair::Outcome { version, found: 0, statements: 0, methods: 0, left }),
+            3 => Check::NoEditor,
+            _ => Check::Done(ripper_code::repair::Outcome { version, found: 155, statements: 120, methods: 30, left }),
+        };
+        self.folder = Some(PathBuf::from("Project"));
+        self.state = State::Finished(Report { written: 6461, ..Report::default() }, check);
+    }
+
     /// Returns false when the window is closed.
     pub fn show(&mut self, ctx: &egui::Context, project: &Arc<Project>, preferences: &mut Preferences, palette: &Palette) -> bool {
         let words = preferences.words;

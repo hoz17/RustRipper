@@ -1488,4 +1488,4 @@ impl<'a> Lifter<'a, '_> {
 }
 
 /// Marks the targets which are already numbers of nodes
-const MARK: usize = 1 << 32;
+const MARK: usize = 1 << (usize::BITS - 1);

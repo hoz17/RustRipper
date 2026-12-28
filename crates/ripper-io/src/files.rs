@@ -3,22 +3,47 @@
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use bytes::Bytes;
 use memmap2::Mmap;
 
 use crate::{Error, Result};
 
+/// How many bytes of files can be open at once. Programs with 32 bits have at most 4 GB of addresses for everything.
+const MAX_MAPPED: u64 = if cfg!(target_pointer_width = "32") { 2_600_000_000 } else { u64::MAX };
+static MAPPED: AtomicU64 = AtomicU64::new(0);
+
+/// An open file, which is counted until it is closed
+struct Map(Mmap);
+
+impl AsRef<[u8]> for Map {
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl Drop for Map {
+    fn drop(&mut self) {
+        MAPPED.fetch_sub(self.0.len() as u64, Ordering::Relaxed);
+    }
+}
+
 /// Opens a file without reading all of it.
 pub fn map_file(path: &Path) -> Result<Bytes> {
     let open = || -> std::io::Result<Bytes> {
         let file = File::open(path)?;
-        if file.metadata()?.len() == 0 {
+        let size = file.metadata()?.len();
+        if size == 0 {
             return Ok(Bytes::new());
+        }
+        if MAPPED.load(Ordering::Relaxed) + size > MAX_MAPPED {
+            return Err(std::io::Error::other("the game is too large for this 32-bit program, use the 64-bit version"));
         }
         // SAFETY: the data is only read. If another program shortens the file meanwhile, the access fails, which is accepted for game files.
         let map = unsafe { Mmap::map(&file)? };
-        Ok(Bytes::from_owner(map))
+        MAPPED.fetch_add(map.len() as u64, Ordering::Relaxed);
+        Ok(Bytes::from_owner(Map(map)))
     };
     open().map_err(|e| Error::from(e).within(path.display()))
 }

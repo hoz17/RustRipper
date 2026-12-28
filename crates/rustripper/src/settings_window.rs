@@ -12,7 +12,7 @@ use crate::icons;
 use crate::language::Words;
 use crate::preferences::{self, CODE_SIZES, KINDS, Preferences};
 use crate::theme::Palette;
-use crate::update::{REPOSITORY, State, Updater, Version};
+use crate::update::{CAN_INSTALL, REPOSITORY, State, Updater, Version};
 
 pub struct SettingsWindow {
     page: Page,
@@ -480,7 +480,8 @@ fn show_updates(rows: &mut Rows, preferences: &mut Preferences, updater: &mut Up
         match &updater.state {
             State::Checking => ui.spinner(),
             State::Available(_) => {
-                let response = ui.add(main(words.pick("Update", "Cập nhật")));
+                let text = if CAN_INSTALL { words.pick("Update", "Cập nhật") } else { words.pick("Open the page", "Mở trang tải") };
+                let response = ui.add(main(text));
                 if response.clicked() {
                     updater.download(&ctx);
                 }
@@ -765,7 +766,7 @@ mod tests {
         harness.run();
         harness.get_by_label_contains("There is a new version: 9.8.7 (12.3 MB)");
         harness.get_by_label("Everything is new.");
-        harness.get_by_role_and_label(Role::Button, "Update");
+        harness.get_by_role_and_label(Role::Button, if CAN_INSTALL { "Update" } else { "Open the page" });
         harness.state_mut().updater.state = State::Installed("9.8.7".parse().unwrap());
         harness.run();
         click(&mut harness, Role::Button, "Start again");

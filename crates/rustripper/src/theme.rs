@@ -87,11 +87,18 @@ pub fn palette(ctx: &egui::Context) -> &'static Palette {
     if ctx.theme() == Theme::Dark { &DARK } else { &LIGHT }
 }
 
-/// Uses the fonts of Windows if they exist, because they have the letters of many languages.
+/// Uses the fonts of the system if they exist, because they have the letters of many languages.
 pub fn set_fonts(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
-    let folder = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into())).join("Fonts");
-    for (file, family) in [("segoeui.ttf", FontFamily::Proportional), ("consola.ttf", FontFamily::Monospace)] {
+    let windows = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into())).join("Fonts");
+    let (folder, files) = if cfg!(windows) {
+        (windows, ["segoeui.ttf", "consola.ttf"])
+    } else if cfg!(target_os = "macos") {
+        ("/System/Library/Fonts".into(), ["SFNS.ttf", "SFNSMono.ttf"])
+    } else {
+        ("/usr/share/fonts/truetype/dejavu".into(), ["DejaVuSans.ttf", "DejaVuSansMono.ttf"])
+    };
+    for (file, family) in files.into_iter().zip([FontFamily::Proportional, FontFamily::Monospace]) {
         if let Ok(data) = std::fs::read(folder.join(file)) {
             fonts.font_data.insert(file.to_owned(), Arc::new(FontData::from_owned(data)));
             fonts.families.entry(family).or_default().insert(0, file.to_owned());

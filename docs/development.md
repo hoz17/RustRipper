@@ -20,6 +20,13 @@ rustflags = ["-Cdlltool=<llvm>/bin/llvm-dlltool.exe", "-Clinker-flavor=ld", "-Cl
 
 With this file, do not use `cargo build --target …`: build scripts would then get the linker without the flags.
 
+### Other kinds of computers
+
+`tools/package.py` knows the names of all platforms. The code has no parts in C, so only a linker is needed.
+
+- **Windows on x86 and ARM64** are built on x64 with [llvm-mingw](https://github.com/mstorsjo/llvm-mingw). Set `linker` to its `i686-w64-mingw32-clang.exe` or `aarch64-w64-mingw32-clang.exe`, and `-Cdlltool` to the `dlltool` beside it. If the linker for x64 is `ld.lld.exe` as above, set `CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER` to `x86_64-w64-mingw32-clang.exe` while building for them, and copy `libgcc.a` and `libgcc_eh.a` of the Rust toolchain into its folder `x86_64-w64-mingw32/lib`.
+- **macOS** is built on a Mac with the Xcode tools: `python3 tools/package.py`.
+
 ## Before a commit
 
 ```
@@ -85,6 +92,6 @@ The count of methods without gaps says nothing about whether the code is right. 
 
 1. Set `version` in `Cargo.toml` and run `cargo update --workspace`.
 2. Run the tests, commit and push.
-3. Run `python tools/package.py`. It builds the programs without local paths in them and writes `target/package/RustRipper-<version>.zip` with the licenses of all crates.
+3. Run `python tools/package.py [platform]` for each platform. It builds the programs without local paths in them and writes `target/package/RustRipper-<version>….zip` with the licenses of all crates. The updater looks for these names.
 4. Unpack the file and try both programs with a game.
-5. Create the tag `<version>` and a release with the name `RustRipper-<version>`, and add the file.
+5. Create the tag `<version>` and a release with the name `RustRipper-<version>`, and add the files.

@@ -12,10 +12,12 @@ State of 2026-12-28, version 0.0.7. Change this file together with the code.
 | Scripts of Mono games | Works |
 | Scripts of IL2CPP games for ARM64 | Mostly readable. The code can differ from the original |
 | Scripts of IL2CPP games for other processors | Only declarations |
-| Compiling all scripts of a project | Without errors, if a Unity editor is installed. See [below](#compile-errors) |
+| Compiling all scripts of a project | Without errors, if a Unity editor is installed and the names of the game are not hidden. See [below](#compile-errors) |
 | Shaders with programs for Vulkan, OpenGL, Direct3D 11 or Metal | Readable HLSL. Each pass has one variant for each keyword, or all of them. All of them compile in the editor of Unity 6 |
 | Shaders of iOS games which were compiled by the tools of Apple | Only a skeleton with the properties. This has not been seen in a game yet |
 | Animation clips and controllers | Written in the format of the editor. They match the original files of a project, but were not opened in the editor yet |
+| Windows on x64 and x86, macOS on Apple silicon | Tried with games. The results are the same |
+| Windows on ARM64 | Built, but not tried on such a computer |
 | User interfaces with a canvas | Drawn as an image in the app. Particles, UI Toolkit and shaders of the game are missing |
 
 ## Measurements
@@ -61,6 +63,8 @@ Without an installed editor, the errors of the third line are in the project.
 Versions before 0.0.7 only counted the errors of the scripts of the game itself, which were 23. The whole project of the IL2CPP game had 6 668 errors at that time, and the one of the Mono game 313.
 
 Of the 13 375 calls which the original code of the game has in the compared methods, 13 131 are in the exported scripts. Most of the others are in code which the compiler changed. 17 methods miss calls without a note about it.
+
+These numbers are from two games. Two more were tried shortly before version 0.0.7: in them, tools have hidden the names of methods and fields, and Unity has removed parts which the game does not use. Their scripts had 650 and 1 854 errors, and nearly all of them are in declarations, which the repair cannot change yet.
 
 "Without gaps" means that each instruction was understood. It does not mean that the C# code is right.
 
@@ -111,6 +115,7 @@ Checked with three games:
 
 ## Next steps
 
-1. IL2CPP: the problems above, in the order of how many errors they cause, then unit tests for `arm64`
-2. Shaders: geometry programs, and a real game for iOS to try
-3. A preview for animations
+1. Scripts with hidden names: names which C# accepts, methods which implement others with another name, and a repair for declarations
+2. IL2CPP: the problems above, in the order of how many errors they cause, then unit tests for `arm64`
+3. Shaders: geometry programs, and a real game for iOS to try
+4. A preview for animations

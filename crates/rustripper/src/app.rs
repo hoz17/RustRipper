@@ -101,7 +101,8 @@ impl App {
         self.loading = Some(Loading { paths, options, progress, receiver });
     }
 
-    /// Selects a file or folder. An empty path means the whole project. `export` and `settings` open those windows, and
+    /// Selects a file or folder. An empty path means the whole project. `export` and `settings` open those windows,
+    /// `exported` shows the end of an export, and
     /// `filter` shows only one kind of files. `update` shows a version which does not exist, `download` installs a real one,
     /// and `restart` starts it.
     #[cfg(feature = "screenshots")]
@@ -125,8 +126,11 @@ impl App {
             opened.tree.kinds = vec![KINDS[tab.min(KINDS.len() - 1)].0];
             return true;
         }
-        if path == "export" {
+        if matches!(path, "export" | "exported") {
             self.start_export(ROOT);
+            if let Some(window) = self.export.as_mut().filter(|_| path == "exported") {
+                window.show_example(tab);
+            }
             return true;
         }
         let Some(node) = opened.tree.node_with_path(path) else { return false };

@@ -86,7 +86,16 @@ fn is_complete(project: &Project, files: &[usize]) -> bool {
 impl Editor {
     /// The editor in a folder, which can be the one with the version as its name or one in it.
     fn open(folder: &Path) -> Option<Self> {
-        let places = ["Editor/Data", "Data", "", "Unity.app/Contents", "Contents"];
+        let places = [
+            "Editor/Data",
+            "Data",
+            "",
+            // On a Mac. Unity 6 has moved the files.
+            "Unity.app/Contents/Resources/Scripting",
+            "Unity.app/Contents",
+            "Contents/Resources/Scripting",
+            "Contents",
+        ];
         let data = places.iter().map(|place| folder.join(place)).find(|data| compiler(data).is_file() && dotnet(data).is_file())?;
         let names = folder.ancestors().filter_map(|f| f.file_name()?.to_str());
         let version = names.filter(|name| name.starts_with(|c: char| c.is_ascii_digit())).find_map(|name| name.parse().ok())?;
@@ -263,7 +272,11 @@ fn repair(editor: &Editor, folder: &Path, scripts: &[String], progress: &Progres
         .spawn()?;
     let (sender, receiver) = channel();
     if let Some(output) = child.stdout.take() {
-        std::thread::spawn(move || BufReader::new(output).lines().map_while(|l| l.ok()).try_for_each(|line| sender.send(line)));
+        // Names in games can have any characters.
+        std::thread::spawn(move || {
+            let lines = BufReader::new(output).split(b'\n').map_while(|l| l.ok());
+            lines.map(|line| String::from_utf8_lossy(&line).trim_end().to_owned()).try_for_each(|line| sender.send(line))
+        });
     }
     let errors = child.stderr.take().map(|mut output| {
         std::thread::spawn(move || {

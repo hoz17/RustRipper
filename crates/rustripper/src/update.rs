@@ -22,6 +22,19 @@ pub const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
 /// The names of the programs in an archive with a release
 const PROGRAM: &str = "RustRipper.exe";
 const COMMAND_LINE: &str = "rustripper-cli.exe";
+/// The end of the name of the archive for this kind of computer. The one for Windows on x64 has none, because older versions
+/// look for it.
+const ARCHIVE: &str = match (cfg!(windows), cfg!(target_os = "macos")) {
+    (true, _) if cfg!(target_arch = "aarch64") => "-windows-arm64.zip",
+    (true, _) if cfg!(target_arch = "x86") => "-windows-x86.zip",
+    (true, _) => ".zip",
+    (_, true) => "-macos-arm64.zip",
+    _ if cfg!(target_arch = "aarch64") => "-linux-arm64.tar.gz",
+    _ if cfg!(target_arch = "x86") => "-linux-x86.tar.gz",
+    _ => "-linux-x64.tar.gz",
+};
+/// Whether the program can replace itself. Otherwise the page with the downloads is opened.
+pub const CAN_INSTALL: bool = cfg!(windows);
 /// More than this is never read, so that a wrong answer cannot fill the memory.
 const MAX_ANSWER: u64 = 4 << 20;
 const MAX_ARCHIVE: u64 = 256 << 20;
@@ -146,6 +159,10 @@ impl Updater {
     /// Downloads the version which was found.
     pub fn download(&mut self, ctx: &egui::Context) {
         let State::Available(release) = &self.state else { return };
+        if !CAN_INSTALL {
+            ctx.open_url(egui::OpenUrl::new_tab(format!("{REPOSITORY}/releases/latest")));
+            return;
+        }
         let release = release.clone();
         self.state = State::Loading(release.clone());
         self.start(ctx, move |transfer| {
@@ -212,9 +229,9 @@ impl Updater {
 fn read_release(answer: &[u8]) -> Result<Release, String> {
     let value: Value = serde_json::from_slice(answer).map_err(|_| "The answer cannot be read.".to_owned())?;
     let version: Version = value["tag_name"].as_str().ok_or("The answer has no version.")?.parse()?;
-    let name = format!("RustRipper-{version}.zip");
+    let name = format!("RustRipper-{version}{ARCHIVE}");
     let file = value["assets"].as_array().into_iter().flatten().find(|file| file["name"] == *name);
-    let file = file.ok_or_else(|| format!("Version {version} has no file for Windows."))?;
+    let file = file.ok_or_else(|| format!("Version {version} has no file for this kind of computer."))?;
     let address = file["browser_download_url"].as_str().unwrap_or_default();
     // The program must not come from another place.
     if !address.starts_with(&format!("{REPOSITORY}/releases/download/")) {
@@ -319,6 +336,7 @@ pub fn remove_replaced(program: &Path) {
 }
 
 /// Whether the address is encrypted, the computer, the port and the rest
+#[cfg(any(windows, test))]
 fn split_address(address: &str) -> Option<(bool, &str, u16, &str)> {
     let (scheme, rest) = address.split_once("://")?;
     let is_secure = match scheme {
@@ -334,9 +352,21 @@ fn split_address(address: &str) -> Option<(bool, &str, u16, &str)> {
     (!host.is_empty()).then_some((is_secure, host, port, if path.is_empty() { "/" } else { path }))
 }
 
+/// Downloads a file with `curl`, which comes with macOS and most kinds of Linux.
 #[cfg(not(windows))]
-fn fetch(_: &str, _: u64, _: &Transfer) -> Result<Vec<u8>, String> {
-    Err("New versions are only published for Windows.".to_owned())
+fn fetch(address: &str, limit: u64, _: &Transfer) -> Result<Vec<u8>, String> {
+    let arguments = ["--fail", "--silent", "--location", "--proto", "=https", "--max-time", "30", "--user-agent", "RustRipper"];
+    let mut command = std::process::Command::new("curl");
+    let output = command.args(arguments).args(["--max-filesize", &limit.to_string(), address]).output();
+    match output {
+        Ok(output) if output.status.success() => Ok(output.stdout),
+        Ok(output) => Err(match output.status.code() {
+            Some(5..=7) => "There is no connection to the server.".to_owned(),
+            Some(28) => "The server does not answer.".to_owned(),
+            code => format!("The connection failed (error {}).", code.unwrap_or_default()),
+        }),
+        Err(_) => Err("The program \"curl\" is missing.".to_owned()),
+    }
 }
 
 /// Downloads a file with the functions of Windows, which know the certificates and the proxy of the computer.
@@ -421,7 +451,7 @@ mod tests {
 
     fn answer(version: &str, address: &str, digest: &str) -> Vec<u8> {
         let asset = |name: String| serde_json::json!({ "name": name, "size": 5, "digest": digest, "browser_download_url": address });
-        let assets = [asset("notes.txt".to_owned()), asset(format!("RustRipper-{version}.zip"))];
+        let assets = [asset("notes.txt".to_owned()), asset(format!("RustRipper-{version}{ARCHIVE}"))];
         serde_json::json!({ "tag_name": version, "body": "**New:**\r\n- `all`\r\n", "assets": assets }).to_string().into_bytes()
     }
 

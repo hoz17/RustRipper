@@ -8,7 +8,16 @@ RustRipper mở game Unity, cho xem các file bên trong ngay trong ứng dụng
 
 ## Cài đặt
 
-Tải file zip cho Windows x64 ở trang [releases](https://github.com/hoz17/RustRipper/releases), giải nén rồi mở `RustRipper.exe`. Không cần cài thêm gì. File chưa được ký số nên Windows có thể cảnh báo ở lần mở đầu tiên.
+Tải file hợp với máy ở trang [releases](https://github.com/hoz17/RustRipper/releases), giải nén rồi mở `RustRipper`. Không cần cài thêm gì.
+
+| File | Máy |
+|---|---|
+| `RustRipper-<phiên bản>.zip` | Windows 10 hoặc 11, x64. Đa số máy dùng bản này |
+| `RustRipper-<phiên bản>-windows-x86.zip` | Windows 10 32-bit. Game có hơn 2,6 GB file thì cần bản x64 |
+| `RustRipper-<phiên bản>-windows-arm64.zip` | Windows 11 trên chip ARM. Bản này chưa được thử trên máy thật |
+| `RustRipper-<phiên bản>-macos-arm64.zip` | macOS trên Apple Silicon |
+
+File chưa được ký số nên hệ điều hành có thể cảnh báo ở lần mở đầu tiên. Nếu macOS không cho mở, chạy `xattr -dr com.apple.quarantine RustRipper.app` trong thư mục chứa app.
 
 ## Mở game
 
@@ -115,6 +124,7 @@ Unity không chạy script nào khi còn một lỗi compile. Vì vậy sau khi 
 - Cửa sổ xuất cho biết đã sửa bao nhiêu chỗ. Tìm `Does not compile` để xem các chỗ đó.
 - Chỉ script của chính lần xuất đó bị sửa, các file khác trong thư mục giữ nguyên.
 - Editor cài bằng Unity Hub được tự tìm thấy, ưu tiên đúng phiên bản của game rồi đến bản mới hơn gần nhất. Có thể chọn editor khác trong cài đặt hoặc bằng `--editor`. Tính năng này mới thử với Unity 6000.3. Editor phải có hai thư mục `DotNetSdkRoslyn` và `NetCoreRuntime` trong `Editor/Data`, các bản cũ không có.
+- Chưa sửa được lỗi ở phần khai báo, ví dụ khi game bị làm rối tên khiến một field và một method trùng tên. Cửa sổ xuất liệt kê các lỗi còn lại.
 - Nếu máy không có Unity, hoặc bạn tắt trong cài đặt (`--check no`), script được ghi nguyên như khi đọc được.
 
 Dùng bằng dòng lệnh:
@@ -154,8 +164,8 @@ Script của game Mono lấy từ code .NET nên rất gần bản gốc. Script
 | Phần | Tình trạng |
 |---|---|
 | Đọc game, ảnh, âm thanh, video, model, prefab, scene | Dùng được |
-| Script của game Mono | Dùng được, compile không lỗi nếu máy có Unity |
-| Script của game IL2CPP ARM64 | Đọc được phần lớn, compile không lỗi nếu máy có Unity. Code vẫn có thể khác bản gốc |
+| Script của game Mono | Dùng được, compile không lỗi nếu máy có Unity và game không bị làm rối tên |
+| Script của game IL2CPP ARM64 | Đọc được phần lớn, compile không lỗi nếu máy có Unity và game không bị làm rối tên. Code vẫn có thể khác bản gốc |
 | Script của game IL2CPP khác | Chỉ có khai báo |
 | Shader có chương trình Vulkan, OpenGL, Direct3D 11 hoặc Metal | Đọc được, mỗi từ khóa một biến thể (hoặc tất cả). Toàn bộ shader của ba game đã thử đều biên dịch được trong Unity 6 |
 | Shader game iOS đã biên dịch sẵn bằng công cụ của Apple | Chỉ có khung (chưa gặp game nào như vậy) |
