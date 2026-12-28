@@ -1,0 +1,19 @@
+[package]
+name = "texture2ddecoder"
+version = "0.1.2"
+edition = "2021"
+authors = ["Rudolf Kolbe <rkolbe96@gmail.com>"]
+description = "pure Rust no-std texture decoder"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/UniversalGameExtraction/texture2ddecoder"
+
+[dependencies]
+paste = "^1.0.12"
+
+[features]
+default = ["alloc"]
+alloc = []
+
+# Warnings of newer compilers
+[lints.rust]
+mismatched_lifetime_syntaxes = "allow"

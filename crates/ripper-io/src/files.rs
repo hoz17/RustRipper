@@ -13,6 +13,21 @@ use crate::{Error, Result};
 /// How many bytes of files can be open at once. Programs with 32 bits have at most 4 GB of addresses for everything.
 const MAX_MAPPED: Option<u64> = if cfg!(target_pointer_width = "32") { Some(2_600_000_000) } else { None };
 static MAPPED: AtomicU64 = AtomicU64::new(0);
+const TOO_LARGE: &str = "the game is too large for this 32-bit program, use the 64-bit version";
+
+/// Fails if a program with 32 bits cannot open all these files together. Without this check, it would open a part of a
+/// game and run out of memory later.
+pub fn check_size<'a>(files: impl IntoIterator<Item = &'a GameFile>) -> Result<()> {
+    let Some(max) = MAX_MAPPED else {
+        return Ok(());
+    };
+    let new = files.into_iter().map(|file| match file.source {
+        Source::Disk(_) => file.size,
+        // The archive itself is open and counted already.
+        Source::Zip { size, is_compressed, .. } => u64::from(is_compressed) * size as u64,
+    });
+    if MAPPED.load(Ordering::Relaxed) + new.sum::<u64>() > max { Err(Error::new(TOO_LARGE)) } else { Ok(()) }
+}
 
 /// An open file, which is counted until it is closed
 struct Map(Mmap);
@@ -38,7 +53,7 @@ pub fn map_file(path: &Path) -> Result<Bytes> {
             return Ok(Bytes::new());
         }
         if MAX_MAPPED.is_some_and(|max| MAPPED.load(Ordering::Relaxed) + size > max) {
-            return Err(std::io::Error::other("the game is too large for this 32-bit program, use the 64-bit version"));
+            return Err(std::io::Error::other(TOO_LARGE));
         }
         // SAFETY: the data is only read. If another program shortens the file meanwhile, the access fails, which is accepted for game files.
         let map = unsafe { Mmap::map(&file)? };
@@ -217,6 +232,14 @@ mod tests {
 
     fn file(path: &str) -> GameFile {
         GameFile { path: path.into(), size: 0, source: Source::Disk(path.into()) }
+    }
+
+    #[test]
+    fn large_games_need_64_bits() {
+        let part = GameFile { size: 1_000_000_000, ..file("a") };
+        let is_small = cfg!(target_pointer_width = "32");
+        assert!(check_size([&part, &part]).is_ok());
+        assert_eq!(check_size([&part, &part, &part]).is_err(), is_small);
     }
 
     #[test]

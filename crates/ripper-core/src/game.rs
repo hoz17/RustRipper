@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use rayon::prelude::*;
 use ripper_io::bundle::{ArchiveKind, read_archive};
-use ripper_io::files::{GameFile, group_split_files, is_zip, list_folder, list_zip, load_parts, map_file, single_file};
+use ripper_io::files::{GameFile, check_size, group_split_files, is_zip, list_folder, list_zip, load_parts, map_file, single_file};
 use ripper_io::serialized::{SerializedFile, fix_file_name};
 use ripper_io::tpk::TypeDatabase;
 use ripper_io::types::TypeNode;
@@ -115,6 +115,7 @@ impl Game {
         let files = open_zips(files, 0)?;
         let files: Vec<_> = group_split_files(files).into_iter().filter(|(path, _)| !is_ignored(path)).collect();
 
+        check_size(files.iter().flat_map(|(_, parts)| parts))?;
         progress.start("Reading files", files.len());
         let found: Vec<Found> = files
             .par_iter()

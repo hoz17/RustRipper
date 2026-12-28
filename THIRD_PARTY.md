@@ -142,6 +142,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## texture2ddecoder
+
+`vendor/texture2ddecoder` is version 0.1.2 of [texture2ddecoder](https://github.com/UniversalGameExtraction/texture2ddecoder) with a few corrected lines, see `CHANGES.md` there. License: MIT or Apache 2.0, see the files in that folder.
+
 ## Pictures in the documents
 
 The pictures in `docs/images` show Trash Dash, the [Endless Runner Sample Game](https://github.com/Unity-Technologies/EndlessRunnerSampleGame). The game with its characters, images and texts belongs to Unity Technologies. It is not part of RustRipper and not under its license.

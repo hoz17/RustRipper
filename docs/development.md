@@ -99,5 +99,5 @@ The count of methods without gaps says nothing about whether the code is right. 
 1. Set `version` in `Cargo.toml` and run `cargo update --workspace`.
 2. Run the tests, commit and push.
 3. Run `python tools/package.py [platform]` for each platform. It builds the programs without local paths in them and writes `target/package/RustRipper-<version>….zip` with the licenses of all crates. The updater looks for these names.
-4. Unpack the file and try both programs with a game.
+4. Unpack the file and try both programs with a game. The programs for x64 and x86 must export the same files. Compare them, because numbers which are too large for 32 bits give wrong values without an error.
 5. Create the tag `<version>` and a release with the name `RustRipper-<version>`, and add the files.

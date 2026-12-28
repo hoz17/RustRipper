@@ -648,6 +648,84 @@ mod tests {
         assert!(decode(Format::Dxt1, &[0; 7], 4, 4).is_err());
     }
 
+    /// The channels which have blocks of their own, compared with the formulas of the specifications.
+    #[test]
+    fn blocks_of_one_channel_are_decoded() {
+        const EAC: [[i32; 4]; 16] = [
+            [3, 6, 9, 15],
+            [3, 7, 10, 13],
+            [2, 5, 8, 13],
+            [2, 4, 6, 13],
+            [3, 6, 8, 12],
+            [3, 7, 9, 11],
+            [4, 7, 8, 11],
+            [3, 5, 8, 11],
+            [2, 6, 8, 10],
+            [2, 5, 8, 10],
+            [2, 4, 8, 10],
+            [2, 5, 7, 10],
+            [3, 4, 7, 10],
+            [1, 2, 3, 10],
+            [4, 6, 8, 9],
+            [3, 5, 7, 9],
+        ];
+        // The first point of an EAC block is in the highest bits, and the second one is below it in the image.
+        let eac = |block: &[u8], x: usize, y: usize| {
+            let bits = block[2..8].iter().fold(0u64, |bits, &byte| bits << 8 | u64::from(byte));
+            let index = (bits >> (45 - 3 * (x * 4 + y)) & 7) as usize;
+            let value = EAC[usize::from(block[1] & 15)][index & 3];
+            (if index < 4 { -value } else { value - 1 }, i32::from(block[1] >> 4))
+        };
+        let alpha = |block: &[u8], x, y| {
+            let (modifier, multiplier) = eac(block, x, y);
+            (i32::from(block[0]) + modifier * multiplier).clamp(0, 255) as u8
+        };
+        let eleven_bits = |block: &[u8], x, y, signed: bool| {
+            let (modifier, multiplier) = eac(block, x, y);
+            let change = if multiplier == 0 { modifier } else { modifier * multiplier * 8 };
+            let start = if signed { i32::from(block[0] as i8) * 8 + 1023 } else { i32::from(block[0]) * 8 + 4 };
+            ((start + change).clamp(0, 2047) >> 3) as u8
+        };
+        let bc4 = |block: &[u8], x: usize, y: usize| {
+            let bits = block[2..8].iter().rev().fold(0u64, |bits, &byte| bits << 8 | u64::from(byte));
+            let (a, b) = (u32::from(block[0]), u32::from(block[1]));
+            let value = match (bits >> (3 * (y * 4 + x)) & 7) as u32 {
+                0 => a,
+                1 => b,
+                index if a > b => (a * (8 - index) + b * (index - 1)) / 7,
+                6 => 0,
+                7 => 255,
+                index => (a * (6 - index) + b * (index - 1)) / 5,
+            };
+            value as u8
+        };
+        let mut state = 1u64;
+        for _ in 0..500 {
+            let data: [u8; 16] = std::array::from_fn(|_| {
+                state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                (state >> 56) as u8
+            });
+            let read = |format: Format, size: usize| decode(format, &data[..size], 4, 4).unwrap().pixels;
+            let etc = read(Format::Etc2A8, 16);
+            let dxt = read(Format::Dxt5, 16);
+            let (one, two) = (read(Format::Bc4, 8), read(Format::Bc5, 16));
+            let eacs = [false, true].map(|signed| (signed, read(Format::EacR { signed }, 8), read(Format::EacRg { signed }, 16)));
+            for (x, y) in (0..16).map(|i| (i % 4, i / 4)) {
+                let at = (y * 4 + x) * 4;
+                assert_eq!((etc[at + 3], dxt[at + 3]), (alpha(&data, x, y), bc4(&data, x, y)), "{data:?} {x} {y}");
+                assert_eq!(
+                    (one[at], two[at], two[at + 1]),
+                    (bc4(&data, x, y), bc4(&data, x, y), bc4(&data[8..], x, y)),
+                    "{data:?} {x} {y}"
+                );
+                for (signed, r, rg) in &eacs {
+                    let (first, second) = (eleven_bits(&data, x, y, *signed), eleven_bits(&data[8..], x, y, *signed));
+                    assert_eq!((r[at], rg[at], rg[at + 1]), (first, first, second), "{data:?} {x} {y} {signed}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn images_with_many_rows_are_split() {
         let blocks = 300usize.div_ceil(4) * 5;
