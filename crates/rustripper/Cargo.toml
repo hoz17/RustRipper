@@ -46,3 +46,7 @@ windows = { version = "0.62.2", features = [
     "Win32_UI_Shell",
     "Win32_UI_Shell_PropertiesSystem",
 ] }
+
+# The window systems of Linux, which are not chosen without the default features
+[target.'cfg(target_os = "linux")'.dependencies]
+eframe = { version = "0.38.1", default-features = false, features = ["wayland", "x11"] }

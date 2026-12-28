@@ -59,7 +59,7 @@ The pictures show *Trash Dash*, the [Endless Runner Sample Game](https://github.
 | Opened without unpacking | Game folders, APK, XAPK, OBB, IPA, asset bundles, `.assets` files |
 | Windows x64 and x86, macOS on Apple silicon | ✅ Tried with games, with the same results |
 | Windows on ARM64 | 🟡 Built, but not tried on such a computer |
-| Linux | ❌ Not built yet |
+| Linux x64 | 🟡 Tried with one game in Ubuntu 22.04 under WSL, with the same results. Not tried on a computer with only Linux |
 | Languages, new versions | English and Vietnamese. New versions are found while the app is open, which can be turned off |
 
 ## Measurements
@@ -89,6 +89,7 @@ The [releases](https://github.com/hoz17/RustRipper/releases) have a file for eac
 | `RustRipper-<version>-windows-x86.zip` | Windows 10, 32 bits. Games with more than 2.6 GB of files need the version for x64. |
 | `RustRipper-<version>-windows-arm64.zip` | Windows 11 on ARM. It is built with the others, but nobody has tried it on such a computer yet. |
 | `RustRipper-<version>-macos-arm64.zip` | macOS on Apple silicon |
+| `RustRipper-<version>-linux-x64.tar.gz` | Linux on x64 with glibc 2.35 or newer, for example Ubuntu 22.04. The app needs X11 or Wayland, OpenGL and ALSA (`libasound2`). |
 
 The programs are not signed, so the system may show a warning at the first start. If macOS does not open the app, run `xattr -dr com.apple.quarantine RustRipper.app` in its folder.
 
@@ -98,7 +99,7 @@ The programs are not signed, so the system may show a warning at the first start
 cargo build --release
 ```
 
-Tested with Rust 1.100. No C compiler is needed. `python tools/logo.py` draws the logo. The app is `target/release/RustRipper`, the command line is `target/release/rustripper-cli`:
+Tested with Rust 1.100. No C compiler is needed on Windows. Linux needs a few packages, see [docs/development.md](docs/development.md). `python tools/logo.py` draws the logo. The app is `target/release/RustRipper`, the command line is `target/release/rustripper-cli`:
 
 ```
 rustripper-cli export <game> --output <folder>

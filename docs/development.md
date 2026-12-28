@@ -26,6 +26,7 @@ With this file, do not use `cargo build --target …`: build scripts would then 
 
 - **Windows on x86 and ARM64** are built on x64 with [llvm-mingw](https://github.com/mstorsjo/llvm-mingw). Set `linker` to its `i686-w64-mingw32-clang.exe` or `aarch64-w64-mingw32-clang.exe`, and `-Cdlltool` to the `dlltool` beside it. If the linker for x64 is `ld.lld.exe` as above, set `CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER` to `x86_64-w64-mingw32-clang.exe` while building for them, and copy `libgcc.a` and `libgcc_eh.a` of the Rust toolchain into its folder `x86_64-w64-mingw32/lib`.
 - **macOS** is built on a Mac with the Xcode tools: `python3 tools/package.py`.
+- **Linux** is built on Linux, or in WSL: `python3 tools/package.py`. Install `build-essential`, `pkg-config` and `libasound2-dev` first. The program needs the glibc of the system it was built on or a newer one, so use an old system. The releases are built on Ubuntu 22.04. In WSL, clone the repository into the Linux file system, because `/mnt` is slow.
 
 ### Logo and pictures
 
@@ -98,6 +99,6 @@ The count of methods without gaps says nothing about whether the code is right. 
 
 1. Set `version` in `Cargo.toml` and run `cargo update --workspace`.
 2. Run the tests, commit and push.
-3. Run `python tools/package.py [platform]` for each platform. It builds the programs without local paths in them and writes `target/package/RustRipper-<version>….zip` with the licenses of all crates. The updater looks for these names.
+3. Run `python tools/package.py [platform]` for each platform. It builds the programs without local paths in them and writes `target/package/RustRipper-<version>….zip`, or `.tar.gz` for Linux, with the licenses of all crates. The updater looks for these names.
 4. Unpack the file and try both programs with a game. The programs for x64 and x86 must export the same files. Compare them, because numbers which are too large for 32 bits give wrong values without an error.
 5. Create the tag `<version>` and a release with the name `RustRipper-<version>`, and add the files.

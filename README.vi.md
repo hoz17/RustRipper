@@ -59,7 +59,7 @@
 | Mở được mà không cần giải nén | Thư mục game, APK, XAPK, OBB, IPA, asset bundle, file `.assets` |
 | Windows x64 và x86, macOS Apple Silicon | ✅ Đã thử với game, kết quả giống nhau |
 | Windows ARM64 | 🟡 Build được, chưa thử trên máy thật |
-| Linux | ❌ Chưa có bản build |
+| Linux x64 | 🟡 Đã thử với một game trên Ubuntu 22.04 trong WSL, kết quả giống nhau. Chưa thử trên máy chỉ cài Linux |
 | Ngôn ngữ, bản mới | Tiếng Anh và tiếng Việt. App tìm bản mới khi đang mở, tắt được |
 
 ### Số liệu
@@ -81,7 +81,7 @@ Cột đầu ai cũng kiểm tra lại được vì mã nguồn của game này 
 
 ## Cài đặt
 
-Tải file hợp với máy ở trang [releases](https://github.com/hoz17/RustRipper/releases), giải nén rồi mở `RustRipper`. Không cần cài thêm gì.
+Tải file hợp với máy ở trang [releases](https://github.com/hoz17/RustRipper/releases), giải nén rồi mở `RustRipper`. Trên Windows và macOS không cần cài thêm gì.
 
 | File | Máy |
 |---|---|
@@ -89,6 +89,7 @@ Tải file hợp với máy ở trang [releases](https://github.com/hoz17/RustRi
 | `RustRipper-<phiên bản>-windows-x86.zip` | Windows 10 32-bit. Game có hơn 2,6 GB file thì cần bản x64 |
 | `RustRipper-<phiên bản>-windows-arm64.zip` | Windows 11 trên chip ARM. Bản này chưa được thử trên máy thật |
 | `RustRipper-<phiên bản>-macos-arm64.zip` | macOS trên Apple Silicon |
+| `RustRipper-<phiên bản>-linux-x64.tar.gz` | Linux x64 có glibc 2.35 trở lên, ví dụ Ubuntu 22.04. App cần X11 hoặc Wayland, OpenGL và ALSA (`libasound2`) |
 
 File chưa được ký số nên hệ điều hành có thể cảnh báo ở lần mở đầu tiên. Nếu macOS không cho mở, chạy `xattr -dr com.apple.quarantine RustRipper.app` trong thư mục chứa app.
 

@@ -18,6 +18,7 @@ State of 2026-12-28, version 0.0.9. Change this file together with the code.
 | Animation clips and controllers | Written in the format of the editor. The editor loads them, and they match the original files of two projects. See [below](#animations) |
 | Windows on x64 and x86, macOS on Apple silicon | Tried with games. The results are the same |
 | Windows on ARM64 | Built, but not tried on such a computer |
+| Linux on x64 | Tried with one game in Ubuntu 22.04 under WSL. The exported files are the same, except for the last digit of some angles which only the editor shows |
 | User interfaces with a canvas | Drawn as an image in the app. Particles, UI Toolkit and shaders of the game are missing |
 
 ## Measurements
