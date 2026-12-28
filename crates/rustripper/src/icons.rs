@@ -1,6 +1,6 @@
 //! Small pictures which are drawn with lines, so that they are sharp in every size.
 
-use eframe::egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
+use eframe::egui::{self, Align2, Color32, FontId, Painter, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
 use ripper_core::project::FileKind;
 
 use crate::theme::Palette;
@@ -199,4 +199,24 @@ pub fn toggle_button(ui: &mut Ui, symbol: Symbol, hint: &str, active: Option<Col
     }
     response.widget_info(|| eframe::egui::WidgetInfo::labeled(eframe::egui::Role::Button, ui.is_enabled(), hint));
     if hint.is_empty() { response } else { response.on_hover_text(hint) }
+}
+
+/// The logo, which `tools/logo.py` draws
+pub fn logo_pixels() -> egui::IconData {
+    eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/logo.png")).expect("the logo is a valid image")
+}
+
+/// Shows the logo as a square.
+pub fn logo(ui: &mut egui::Ui, size: f32) -> egui::Response {
+    let id = egui::Id::unique("logo");
+    let texture = ui.data(|data| data.get_temp::<egui::TextureHandle>(id)).unwrap_or_else(|| {
+        let pixels = logo_pixels();
+        let image = egui::ColorImage::from_rgba_unmultiplied([pixels.width as usize, pixels.height as usize], &pixels.rgba);
+        // Without smaller copies of the picture, the edges are not smooth in the top bar.
+        let options = egui::TextureOptions { mipmap_mode: Some(egui::TextureFilter::Linear), ..egui::TextureOptions::LINEAR };
+        let texture = ui.ctx().load_texture("logo", image, options);
+        ui.data_mut(|data| data.insert_temp(id, texture.clone()));
+        texture
+    });
+    ui.add(egui::Image::new((texture.id(), egui::Vec2::splat(size))).alt_text("RustRipper"))
 }

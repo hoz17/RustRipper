@@ -1,10 +1,83 @@
-# RustRipper
+<p align="center"><img src="assets/logo.svg" width="128" alt="Logo của RustRipper"></p>
+<h1 align="center">RustRipper</h1>
+<p align="center">Mở game Unity, xem các file bên trong ngay trong app và xuất thành project Unity.</p>
+<p align="center"><a href="README.md">English</a> · <b>Tiếng Việt</b> · <a href="https://github.com/hoz17/RustRipper/releases">Tải về</a></p>
 
-[English](README.md) | **Tiếng Việt**
+![Nhân vật của game mẫu dưới dạng model 3D](docs/images/vi/model.png)
 
-RustRipper mở game Unity, cho xem các file bên trong ngay trong ứng dụng và xuất chúng ra thư mục. Ứng dụng viết bằng Rust, có cửa sổ riêng, không dùng trang web.
+Ứng dụng viết bằng Rust, có cửa sổ riêng, không dùng trang web.
 
 > **Đang phát triển.** Code được khôi phục có thể sai ngay cả ở những chỗ không có đánh dấu thiếu.
+
+## Hình ảnh
+
+<table>
+<tr>
+<td width="50%"><img src="docs/images/vi/code.png" alt="Code C# lấy từ game IL2CPP"><br><sub>Code C# lấy từ game IL2CPP</sub></td>
+<td width="50%"><img src="docs/images/vi/interface.png" alt="Giao diện dựng lại như trong game"><br><sub>Giao diện dựng lại như trong game</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/images/vi/scenery.png" alt="Prefab và scene dạng 3D"><br><sub>Prefab và scene dạng 3D</sub></td>
+<td width="50%"><img src="docs/images/vi/texture.png" alt="Texture và sprite"><br><sub>Texture và sprite</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/images/vi/shader.png" alt="Shader thành HLSL đọc được"><br><sub>Shader thành HLSL đọc được</sub></td>
+<td width="50%"><img src="docs/images/vi/sound.png" alt="Âm thanh"><br><sub>Âm thanh</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/images/vi/export.png" alt="Xuất cả project hoặc một phần"><br><sub>Xuất cả project hoặc một phần</sub></td>
+<td width="50%"><img src="docs/images/vi/settings.png" alt="Cài đặt, ở giao diện sáng"><br><sub>Cài đặt, ở giao diện sáng</sub></td>
+</tr>
+</table>
+
+Ảnh chụp với game *Trash Dash*, tức [Endless Runner Sample Game](https://github.com/Unity-Technologies/EndlessRunnerSampleGame) của Unity Technologies, được build cho Android bằng IL2CPP. Game và hình ảnh trong game thuộc về Unity Technologies.
+
+## Làm được những gì
+
+✅ dùng được · 🟡 dùng được một phần · ❌ chưa được
+
+| Nội dung trong game | Xem trong app | Xuất | Ghi chú |
+|---|:---:|:---:|---|
+| Script game Mono | ✅ | ✅ | C# lấy từ assembly |
+| Script game IL2CPP ARM64 | ✅ | ✅ | C# lấy từ mã máy. Chỗ không đọc được thành comment |
+| Script game IL2CPP cho chip khác | 🟡 | 🟡 | Chỉ có khai báo |
+| Script compile được trong Unity | – | ✅ | Unity trên máy kiểm tra sau khi xuất, câu lệnh lỗi thành comment. Game bị làm rối tên thì còn nhiều lỗi |
+| Texture, sprite | ✅ | ✅ | PNG, TGA, BMP hoặc JPEG |
+| Âm thanh | ✅ | ✅ | Định dạng gốc hoặc WAV |
+| Video | 🟡 | ✅ | Chỉ phát được trên Windows |
+| Mesh | ✅ | ✅ | Dạng của Unity, thêm được OBJ |
+| Prefab, scene | ✅ | ✅ | Xem 3D, cây đối tượng, dạng chữ |
+| Giao diện dạng Canvas (uGUI, TextMesh Pro) | ✅ | ✅ | Ảnh, chữ, bố cục, mặt nạ. Không có phần do script tạo lúc chạy |
+| UI Toolkit, hiệu ứng hạt | ❌ | ✅ | Chưa xem trước được, chỉ có dạng chữ |
+| Shader Vulkan, OpenGL, Direct3D 11, Metal | ✅ | ✅ | HLSL kèm biến thể theo từ khóa. Metal mới thử với file do Unity build cho iOS, chưa thử với game thật |
+| Shader do công cụ của Apple biên dịch sẵn | ❌ | 🟡 | Chỉ có khung và thuộc tính |
+| Animation clip, animator controller | 🟡 | ✅ | Xem dạng chữ. Unity 6 nạp được và khớp với file gốc của game mẫu |
+| Material, font, văn bản, asset khác | ✅ | ✅ | |
+
+| Game và máy | |
+|---|---|
+| Mở được mà không cần giải nén | Thư mục game, APK, XAPK, OBB, IPA, asset bundle, file `.assets` |
+| Windows x64 và x86, macOS Apple Silicon | ✅ Đã thử với game, kết quả giống nhau |
+| Windows ARM64 | 🟡 Build được, chưa thử trên máy thật |
+| Linux | ❌ Chưa có bản build |
+| Ngôn ngữ, bản mới | Tiếng Anh và tiếng Việt. App tìm bản mới khi đang mở, tắt được |
+
+### Số liệu
+
+Cột đầu ai cũng kiểm tra lại được vì mã nguồn của game này công khai. Hai cột sau là game đã phát hành.
+
+| | Trash Dash, IL2CPP | Game 1, IL2CPP | Game 2, Mono |
+|---|---:|---:|---:|
+| Method có code | 69.226 | 130.939 | 220.229 |
+| Đọc được, không còn chỗ thiếu | 62.809 (90,7%) | 117.776 (89,9%) | 220.224 (99,99%) |
+| Riêng code của chính game | 591/600 (98,5%) | 7.371/7.444 (99,0%) | tất cả |
+| Lỗi compile của mọi script trước khi sửa | 156 | 155 | 105 |
+| Câu lệnh và method thành comment | 106 và 8 | 120 và 30 | 61 và 43 |
+| … trong đó thuộc code của chính game | 0 | 1 | 1 |
+| **Lỗi compile trong Unity 6 sau khi sửa** | **0** | **0** | **0** |
+| Pass shader chuyển được thành HLSL | 244/246 | | |
+
+"Không còn chỗ thiếu" không có nghĩa là đúng hoàn toàn. Các số liệu khác và lỗi đã biết nằm trong [docs/status.md](docs/status.md).
 
 ## Cài đặt
 
@@ -124,7 +197,8 @@ Unity không chạy script nào khi còn một lỗi compile. Vì vậy sau khi 
 - Cửa sổ xuất cho biết đã sửa bao nhiêu chỗ. Tìm `Does not compile` để xem các chỗ đó.
 - Chỉ script của chính lần xuất đó bị sửa, các file khác trong thư mục giữ nguyên.
 - Editor cài bằng Unity Hub được tự tìm thấy, ưu tiên đúng phiên bản của game rồi đến bản mới hơn gần nhất. Có thể chọn editor khác trong cài đặt hoặc bằng `--editor`. Tính năng này mới thử với Unity 6000.3. Editor phải có hai thư mục `DotNetSdkRoslyn` và `NetCoreRuntime` trong `Editor/Data`, các bản cũ không có.
-- Chưa sửa được lỗi ở phần khai báo, ví dụ khi game bị làm rối tên khiến một field và một method trùng tên. Cửa sổ xuất liệt kê các lỗi còn lại.
+- Member mà Unity đã cắt bỏ nhưng interface vẫn cần thì được thêm lại, kèm ghi chú `not found in the game`. Gọi vào sẽ báo exception.
+- Chưa sửa được các lỗi khác ở phần khai báo, ví dụ khi game bị làm rối tên khiến một field và một method trùng tên. Cửa sổ xuất liệt kê các lỗi còn lại.
 - Nếu máy không có Unity, hoặc bạn tắt trong cài đặt (`--check no`), script được ghi nguyên như khi đọc được.
 
 Dùng bằng dòng lệnh:
@@ -158,21 +232,6 @@ Script của game Mono lấy từ code .NET nên rất gần bản gốc. Script
 - Code mà trình biên dịch chép vào method khác, nếu không nhận ra được, sẽ hiện ngay tại đó. Khi ấy nó có thể dùng thành viên `private` của lớp khác và không compile được.
 
 **Code không có đánh dấu vẫn có thể sai.** Hãy đối chiếu với hành vi thật của game trước khi dùng.
-
-## Tình trạng
-
-| Phần | Tình trạng |
-|---|---|
-| Đọc game, ảnh, âm thanh, video, model, prefab, scene | Dùng được |
-| Script của game Mono | Dùng được, compile không lỗi nếu máy có Unity và game không bị làm rối tên |
-| Script của game IL2CPP ARM64 | Đọc được phần lớn, compile không lỗi nếu máy có Unity và game không bị làm rối tên. Code vẫn có thể khác bản gốc |
-| Script của game IL2CPP khác | Chỉ có khai báo |
-| Shader có chương trình Vulkan, OpenGL, Direct3D 11 hoặc Metal | Đọc được, mỗi từ khóa một biến thể (hoặc tất cả). Toàn bộ shader của ba game đã thử đều biên dịch được trong Unity 6 |
-| Shader game iOS đã biên dịch sẵn bằng công cụ của Apple | Chỉ có khung (chưa gặp game nào như vậy) |
-| Animation clip, animator controller | Xuất đúng định dạng của Unity Editor, đã so với file gốc nhưng chưa mở thử trong Editor. Trong app chỉ xem được dạng chữ |
-| Xem trước prefab giao diện (UI) | Dùng được với UI dạng Canvas (uGUI, TextMesh Pro). UI Toolkit và hiệu ứng hạt thì chưa |
-
-Số liệu đo và danh sách lỗi đã biết nằm trong [docs/status.md](docs/status.md).
 
 ## Tài liệu kỹ thuật (tiếng Anh)
 

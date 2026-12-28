@@ -523,6 +523,8 @@ fn show_updates(rows: &mut Rows, preferences: &mut Preferences, updater: &mut Up
 
 fn show_about(rows: &mut Rows) {
     let words = rows.words;
+    crate::icons::logo(rows.ui, 72.0);
+    rows.ui.add_space(4.0);
     rows.row(["RustRipper", "RustRipper"], ["GPL v3", "GPL v3"], |ui| ui.label(env!("CARGO_PKG_VERSION")));
     rows.action(["Source code and all versions", "Mã nguồn và mọi phiên bản"], [REPOSITORY; 2], |ui| {
         let response = ui.button(words.pick("Open the page", "Mở trang"));

@@ -389,6 +389,12 @@ mod tests {
         let class = |name: &str, base: &str, code: &str| format!("using UnityEngine;\n\npublic class {name}{base}\n{{\n{code}\n}}\n");
         write("Lib/Lib.asmdef", r#"{ "name": "Lib", "references": [] }"#);
         write("Lib/Good.cs", &class("Good", " : MonoBehaviour", "    public Good(int a)\n    {\n    }"));
+        write(
+            "Lib/IPart.cs",
+            "public interface IPart<T>\n{\n    T Get();\n    void Set(in T value);\n    int Count { get; }\n    T this[int index] { get; set; }\n    event System.Action Changed;\n}\n",
+        );
+        let part = "    public string Get()\n    {\n        return null;\n    }\n\n    public static bool operator <(Part a, Part b)\n    {\n        return false;\n    }";
+        write("Lib/Part.cs", &class("Part", " : IPart<string>", part));
         let bad = [
             "    private int m_Value = Missing.Value;",
             "    public int Wrong()\n    {\n        int a = 1;\n        Missing();\n        return a;\n    }",
@@ -398,14 +404,23 @@ mod tests {
         write("Game/Bad.cs", &class("Bad", " : Good", &bad.join("\n\n")));
         let users = class("Users", "", "    public Missing a;");
         write("Game/Users.cs", &users);
-        let scripts = ["Assets/Scripts/Game/Bad.cs", "Assets/Scripts/Lib/Good.cs"].map(str::to_owned);
+        let scripts =
+            ["Assets/Scripts/Game/Bad.cs", "Assets/Scripts/Lib/Good.cs", "Assets/Scripts/Lib/IPart.cs", "Assets/Scripts/Lib/Part.cs"]
+                .map(str::to_owned);
         let outcome = repair(&editor, &folder.0, &scripts, &Progress::default()).unwrap();
         assert!(outcome.found >= 6 && outcome.statements >= 5, "{outcome:?}");
-        assert_eq!((outcome.methods, &outcome.left), (0, &Vec::new()), "{}", read("Game/Bad.cs"));
+        assert_eq!((outcome.methods, &outcome.left), (0, &Vec::new()), "{}{}", read("Game/Bad.cs"), read("Lib/Part.cs"));
         let text = read("Game/Bad.cs");
         assert!(text.contains("// Does not compile (CS0103): Missing();\n        return a;"), "{text}");
         assert!(text.contains("public Bad() : base(default(int))"), "{text}");
         assert!(text.contains("int b = default;") && text.contains("return default;"), "{text}");
+        let text = read("Lib/Part.cs");
+        for added in
+            ["void IPart<string>.Set(in string value) {", "int IPart<string>.Count { get {", "string IPart<string>.this[int index] { get {"]
+        {
+            assert!(text.contains(added), "{added} in {text}");
+        }
+        assert!(text.contains("operator >(Part a, Part b)") && !text.contains("IPart<string>.Get()"), "{text}");
         // Files of the user are not touched, and neither are those without errors.
         assert_eq!(read("Game/Users.cs"), users);
         assert!(!read("Lib/Good.cs").contains("Does not compile"));

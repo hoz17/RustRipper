@@ -67,12 +67,15 @@ def make_app(program, version):
     app = OUTPUT / "RustRipper.app"
     shutil.rmtree(app, ignore_errors=True)
     (app / "Contents" / "MacOS").mkdir(parents=True)
+    (app / "Contents" / "Resources").mkdir()
+    shutil.copyfile(ROOT / "assets" / "logo.icns", app / "Contents" / "Resources" / "logo.icns")
     shutil.copy2(program, app / "Contents" / "MacOS" / "RustRipper")
     values = {
         "CFBundleName": "RustRipper",
         "CFBundleDisplayName": "RustRipper",
         "CFBundleIdentifier": "io.github.hoz17.rustripper",
         "CFBundleExecutable": "RustRipper",
+        "CFBundleIconFile": "logo",
         "CFBundlePackageType": "APPL",
         "CFBundleShortVersionString": version,
         "CFBundleVersion": version,
@@ -121,6 +124,13 @@ def licenses(target):
     return f"\n\n{'=' * 80}\n\n".join(parts) + "\n"
 
 
+def read_document(name, version):
+    """The text of a document. The archive has no pictures, so their addresses on the website are used."""
+    pages = f"https://raw.githubusercontent.com/hoz17/RustRipper/{version}/"
+    text = (ROOT / name).read_text(encoding="utf-8")
+    return re.sub(r'(src="|]\()(assets|docs/images)/', lambda match: f"{match[1]}{pages}{match[2]}/", text)
+
+
 def pack(archive, files, folder, texts):
     """`files` are the files with their names in the archive."""
     if archive.suffix == ".zip":
@@ -141,8 +151,9 @@ def pack(archive, files, folder, texts):
         for path, name in files:
             file.add(path, f"{folder}/{name}", filter=clean)
         for name, text in texts.items():
-            path = OUTPUT / name
-            path.write_text(text, encoding="utf-8", newline="\n")
+            path = OUTPUT / "texts" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(text.encode())
             file.add(path, f"{folder}/{name}", filter=clean)
 
 
@@ -159,9 +170,9 @@ def main():
     files = [(program, program.name) for program in programs]
     if name.startswith("macos"):
         files = [(file, file.relative_to(OUTPUT).as_posix()) for file in make_app(programs[0], version)] + files[1:]
-    files += [(ROOT / document, document) for document in DOCUMENTS]
+    texts = {document: read_document(document, version) for document in DOCUMENTS}
     archive = OUTPUT / f"RustRipper-{version}{ending}"
-    pack(archive, files, f"RustRipper-{version}", {"THIRD_PARTY_CRATES.txt": licenses(target)})
+    pack(archive, files, f"RustRipper-{version}", texts | {"THIRD_PARTY_CRATES.txt": licenses(target)})
     print(archive)
     print("size", archive.stat().st_size)
     print("sha256", hashlib.sha256(archive.read_bytes()).hexdigest())

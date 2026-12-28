@@ -19,8 +19,9 @@ mod viewer;
 
 fn main() -> eframe::Result {
     let paths = std::env::args_os().skip(1).map(Into::into).collect();
+    let viewport = eframe::egui::ViewportBuilder::default().with_inner_size([1360.0, 860.0]).with_min_inner_size([760.0, 480.0]);
     let options = eframe::NativeOptions {
-        viewport: eframe::egui::ViewportBuilder::default().with_inner_size([1360.0, 860.0]).with_min_inner_size([760.0, 480.0]),
+        viewport: viewport.with_icon(icons::logo_pixels()),
         depth_buffer: 24,
         multisampling: 4,
         centered: true,

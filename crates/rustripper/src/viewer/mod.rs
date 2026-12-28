@@ -186,6 +186,13 @@ impl FileView {
         }
     }
 
+    #[cfg(feature = "screenshots")]
+    pub fn show_line(&mut self, line: usize) {
+        if let Some(State::Ready(View::Text(view))) = self.states.get_mut(&self.tab) {
+            view.show_line(line);
+        }
+    }
+
     pub fn start_search(&mut self) {
         if let Some(State::Ready(View::Text(view))) = self.states.get_mut(&self.tab) {
             view.start_search();

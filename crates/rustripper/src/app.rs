@@ -143,6 +143,13 @@ impl App {
     }
 
     #[cfg(feature = "screenshots")]
+    pub fn show_line(&mut self, line: usize) {
+        if let Some(view) = self.opened.as_mut().and_then(|opened| opened.view.as_mut()) {
+            view.show_line(line);
+        }
+    }
+
+    #[cfg(feature = "screenshots")]
     pub fn is_loading(&self) -> bool {
         self.loading.is_some() || self.updater.is_waiting()
     }
@@ -259,6 +266,7 @@ impl App {
         let ctx = ui.ctx().clone();
         ui.horizontal(|ui| {
             ui.set_min_height(32.0);
+            icons::logo(ui, 26.0);
             ui.label(RichText::new("RustRipper").size(16.0).strong().color(palette.strong));
             ui.add_space(8.0);
             if ui.button(words.pick("Open file…", "Mở file…")).on_hover_text("Ctrl+O").clicked() {
@@ -326,8 +334,13 @@ impl App {
         let words = self.preferences.words;
         let ctx = ui.ctx().clone();
         ui.vertical_centered(|ui| {
-            ui.add_space((ui.available_height() * 0.16).max(12.0));
+            ui.add_space((ui.available_height() * 0.09).max(12.0));
             ui.set_max_width(620.0);
+            icons::logo(ui, 92.0);
+            ui.add_space(4.0);
+            ui.label(RichText::new("RustRipper").size(26.0).strong().color(palette.strong));
+            ui.label(RichText::new(words.pick("Look into Unity games", "Xem bên trong game Unity")).color(palette.muted));
+            ui.add_space(18.0);
             let (rect, _) = ui.allocate_exact_size(vec2(620.0, 210.0), Sense::hover());
             let is_target = ctx.input(|i| !i.raw.hovered_files.is_empty());
             let (fill, border) = if is_target { (palette.selection, palette.accent) } else { (palette.panel, palette.border) };

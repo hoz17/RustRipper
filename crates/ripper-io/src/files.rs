@@ -11,7 +11,7 @@ use memmap2::Mmap;
 use crate::{Error, Result};
 
 /// How many bytes of files can be open at once. Programs with 32 bits have at most 4 GB of addresses for everything.
-const MAX_MAPPED: u64 = if cfg!(target_pointer_width = "32") { 2_600_000_000 } else { u64::MAX };
+const MAX_MAPPED: Option<u64> = if cfg!(target_pointer_width = "32") { Some(2_600_000_000) } else { None };
 static MAPPED: AtomicU64 = AtomicU64::new(0);
 
 /// An open file, which is counted until it is closed
@@ -37,7 +37,7 @@ pub fn map_file(path: &Path) -> Result<Bytes> {
         if size == 0 {
             return Ok(Bytes::new());
         }
-        if MAPPED.load(Ordering::Relaxed) + size > MAX_MAPPED {
+        if MAX_MAPPED.is_some_and(|max| MAPPED.load(Ordering::Relaxed) + size > max) {
             return Err(std::io::Error::other("the game is too large for this 32-bit program, use the 64-bit version"));
         }
         // SAFETY: the data is only read. If another program shortens the file meanwhile, the access fails, which is accepted for game files.

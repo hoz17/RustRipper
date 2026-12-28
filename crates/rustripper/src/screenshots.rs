@@ -1,5 +1,5 @@
 //! Saves pictures of the window. `RUSTRIPPER_PICTURES` has a folder and the shown files, which are separated by `|`.
-//! The number of a tab can follow the path of a file after `#`.
+//! The number of a tab can follow the path of a file after `#`, and the line in the middle of the picture after `@`.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -36,12 +36,18 @@ impl eframe::App for Photographer {
             if self.frames == 0
                 && let Some(wanted) = self.wanted.get(self.next)
             {
+                let wanted = wanted.split_once('@').map_or(wanted.as_str(), |(file, _)| file);
                 let (path, tab) = wanted.rsplit_once('#').unwrap_or((wanted, "0"));
                 if !self.app.go_to(&ctx, path, tab.parse().unwrap_or(0)) {
                     println!("{path} is missing");
                 }
             }
             self.frames += 1;
+            if self.frames == WAITING / 2
+                && let Some((_, line)) = self.wanted.get(self.next).and_then(|wanted| wanted.split_once('@'))
+            {
+                self.app.show_line(line.parse().unwrap_or(0));
+            }
             if self.frames == WAITING {
                 let sender = self.pictures.0.clone();
                 let callback = ScreenshotCallback::new(move |picture| drop(sender.send(picture)));

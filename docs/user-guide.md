@@ -107,7 +107,8 @@ Unity runs no script while one of them has an error. So after an export with all
 - The export window tells how much was changed. Search for `Does not compile` to find the places.
 - Only scripts of the same export are changed, no other files in the folder.
 - Editors which were installed with Unity Hub are found. The one with the version of the game is preferred, then the next newer one. Another one can be chosen in the settings or with `--editor`. This was tried with Unity 6000.3. An editor is only used if it has the folders `DotNetSdkRoslyn` and `NetCoreRuntime` in `Editor/Data`, which old ones do not.
-- Declarations cannot be repaired yet, for example when a tool has given a field and a method the same name. The export window lists the errors which are left.
+- Members which Unity has removed, but which an interface needs, are added with the note `not found in the game`. They throw an exception.
+- Other declarations cannot be repaired yet, for example when a tool has given a field and a method the same name. The export window lists the errors which are left.
 - Without an editor, or if you turn this off in the settings (`--check no`), the scripts are written as they are.
 
 ### Command line

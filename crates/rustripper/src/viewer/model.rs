@@ -150,26 +150,28 @@ struct Objects {
 }
 
 const VERTEX: &str = "
-in vec3 position; in vec3 normal; in vec2 uv;
+in vec3 position; in vec3 normal; in vec2 uv; in vec3 point_color;
 uniform mat4 model; uniform mat4 view; uniform mat4 projection;
-out vec3 view_normal; out vec3 view_position; out vec2 texture_uv;
+out vec3 view_normal; out vec3 view_position; out vec2 texture_uv; out vec3 surface_color;
 void main() {
     vec4 place = view * model * vec4(position, 1.0);
     view_position = place.xyz;
     view_normal = mat3(view) * mat3(model) * normal;
     texture_uv = uv;
+    surface_color = point_color;
     gl_Position = projection * place;
 }";
 
 const FRAGMENT: &str = "
 precision highp float;
-in vec3 view_normal; in vec3 view_position; in vec2 texture_uv;
+in vec3 view_normal; in vec3 view_position; in vec2 texture_uv; in vec3 surface_color;
 uniform vec4 color; uniform sampler2D image; uniform int mode; uniform float cutoff;
 out vec4 result;
 void main() {
     if (mode == 2) { result = color; return; }
     vec4 surface = color;
     if (mode == 1) { surface *= texture(image, texture_uv); }
+    if (mode == 3) { surface.rgb *= surface_color; }
     if (surface.a < cutoff) { discard; }
     vec3 normal = normalize(length(view_normal) > 0.0 ? view_normal : vec3(0.0, 0.0, -1.0));
     // Both sides of the triangles are lit.
@@ -210,12 +212,14 @@ impl Objects {
             let program = create_program(gl)?;
             let mut meshes = Vec::new();
             for mesh in &model.meshes {
+                let colors = mesh.colors.iter().copied().chain(std::iter::repeat(Vec3::ONE));
                 let vertices: Vec<f32> = mesh
                     .positions
                     .iter()
                     .zip(&mesh.normals)
                     .zip(&mesh.uvs)
-                    .flat_map(|((p, n), uv)| [p.x, p.y, p.z, n.x, n.y, n.z, uv.x, uv.y])
+                    .zip(colors)
+                    .flat_map(|(((p, n), uv), c)| [p.x, p.y, p.z, n.x, n.y, n.z, uv.x, uv.y, c.x, c.y, c.z])
                     .collect();
                 let array = gl.create_vertex_array()?;
                 let buffers = [gl.create_buffer()?, gl.create_buffer()?];
@@ -224,9 +228,9 @@ impl Objects {
                 gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes(&vertices), glow::STATIC_DRAW);
                 gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(buffers[1]));
                 gl.buffer_data_u8_slice(glow::ELEMENT_ARRAY_BUFFER, bytes(&mesh.indices), glow::STATIC_DRAW);
-                for (location, size, offset) in [(0, 3, 0), (1, 3, 12), (2, 2, 24)] {
+                for (location, size, offset) in [(0, 3, 0), (1, 3, 12), (2, 2, 24), (3, 3, 32)] {
                     gl.enable_vertex_attrib_array(location);
-                    gl.vertex_attrib_pointer_f32(location, size, glow::FLOAT, false, 32, offset);
+                    gl.vertex_attrib_pointer_f32(location, size, glow::FLOAT, false, 44, offset);
                 }
                 meshes.push((array, buffers, mesh.parts.clone()));
             }
@@ -293,7 +297,9 @@ impl Objects {
                     let (array, _, parts) = &self.meshes[draw.mesh];
                     let part = &parts[draw.part];
                     matrix("model", &draw.matrix);
-                    gl.uniform_1_i32(mode.as_ref(), texture.is_some().into());
+                    // The colors of the points are often used for other things, but not if there is no image.
+                    let shown = if texture.is_some() { 1 } else { 3 * i32::from(options.has_textures && draw.surface.image.is_none()) };
+                    gl.uniform_1_i32(mode.as_ref(), shown);
                     gl.uniform_1_f32(cutoff.as_ref(), if is_transparent { 0.004 } else { 0.0 });
                     let [r, g, b, a] = if options.has_textures { draw.surface.color } else { [0.75, 0.78, 0.82, 1.0] };
                     gl.uniform_4_f32(color.as_ref(), r, g, b, if is_transparent { a } else { 1.0 });
@@ -341,7 +347,7 @@ unsafe fn create_program(gl: &glow::Context) -> Result<glow::Program, String> {
             gl.attach_shader(program, shader);
             shaders.push(shader);
         }
-        for (location, name) in ["position", "normal", "uv"].into_iter().enumerate() {
+        for (location, name) in ["position", "normal", "uv", "point_color"].into_iter().enumerate() {
             gl.bind_attrib_location(program, location as u32, name);
         }
         gl.link_program(program);

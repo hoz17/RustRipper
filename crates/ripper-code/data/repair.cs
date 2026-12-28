@@ -331,6 +331,9 @@ internal sealed class Editor
     /// <summary>How often each member was changed, by its file and its number in it</summary>
     private readonly Dictionary<(string, int), int> m_Changes = new Dictionary<(string, int), int>();
 
+    /// <summary>The types which already got the missing members of their interfaces</summary>
+    private readonly HashSet<string> m_Completed = new HashSet<string>();
+
     /// <summary>After so many changes in one method, its whole body is replaced.</summary>
     private const int Patience = 5;
 
@@ -431,6 +434,11 @@ internal sealed class Editor
                     return values == null ? null : ((TextSpan, string)?)(new TextSpan(type.OpenBraceToken.Span.End, 0), code);
                 }
                 break;
+            // Unity removes members which nothing uses, but C# needs them.
+            case "CS0535":
+                return AddInterfaceMembers(model, node.AncestorsAndSelf().OfType<TypeDeclarationSyntax>().FirstOrDefault());
+            case "CS0216":
+                return AddOperator(node.AncestorsAndSelf().OfType<OperatorDeclarationSyntax>().FirstOrDefault());
             // A variable without a value
             case "CS0165":
             case "CS0170":
@@ -527,6 +535,102 @@ internal sealed class Editor
             return (value.Span, $"/* {Escape(value)} */");
         }
         return (value.Span, $"= default /* Does not compile: {Escape(value.Value)} */");
+    }
+
+    /// <summary>All members of interfaces which a type does not have, at its end</summary>
+    private (TextSpan, string)? AddInterfaceMembers(SemanticModel model, TypeDeclarationSyntax type)
+    {
+        INamedTypeSymbol symbol = type == null ? null : model.GetDeclaredSymbol(type);
+        if (symbol == null || !m_Completed.Add(symbol.ToDisplayString()))
+        {
+            return null;
+        }
+        int place = type.CloseBraceToken.SpanStart;
+        string start = "\n" + Indent(type) + "    ";
+        string body = $"{{ {Failure} }}";
+        string Name(ITypeSymbol other) => other.ToMinimalDisplayString(model, place);
+        string Parameters(IEnumerable<IParameterSymbol> parameters) => string.Join(", ", parameters.Select(p =>
+        {
+            string kind = p.RefKind switch { RefKind.None => "", RefKind.Ref => "ref ", RefKind.Out => "out ", _ => "in " };
+            return $"{kind}{Name(p.Type)} {EscapeName(p.Name)}";
+        }));
+        var members = new List<string>();
+        foreach (ISymbol missing in symbol.AllInterfaces.SelectMany(i => i.GetMembers()))
+        {
+            if (!missing.IsAbstract || missing.IsStatic || symbol.FindImplementationForInterfaceMember(missing) != null)
+            {
+                continue;
+            }
+            if (new[] { missing.ContainingType }.Concat(TypesOf(missing)).Any(IsUnknown))
+            {
+                continue;
+            }
+            string owner = Name(missing.ContainingType) + ".";
+            switch (missing)
+            {
+                case IMethodSymbol { MethodKind: MethodKind.Ordinary, ReturnsByRef: false, ReturnsByRefReadonly: false } method:
+                    string types = method.IsGenericMethod ? $"<{string.Join(", ", method.TypeParameters.Select(t => t.Name))}>" : "";
+                    members.Add($"{Name(method.ReturnType)} {owner}{EscapeName(method.Name)}{types}({Parameters(method.Parameters)}) {body}");
+                    break;
+                case IPropertySymbol { ReturnsByRef: false, ReturnsByRefReadonly: false } property:
+                    string name = property.IsIndexer ? $"this[{Parameters(property.Parameters)}]" : EscapeName(property.Name);
+                    string getter = property.GetMethod == null ? "" : $"get {body} ";
+                    string setter = property.SetMethod == null ? "" : $"{(property.SetMethod.IsInitOnly ? "init" : "set")} {body} ";
+                    members.Add($"{Name(property.Type)} {owner}{name} {{ {getter}{setter}}}");
+                    break;
+                case IEventSymbol @event:
+                    members.Add($"event {Name(@event.Type)} {owner}{EscapeName(@event.Name)} {{ add {body} remove {body} }}");
+                    break;
+            }
+        }
+        if (members.Count == 0)
+        {
+            return null;
+        }
+        string code = string.Concat(members.Select(m => start + (m.Contains('*') ? "unsafe " : "") + m + "\n"));
+        return (new TextSpan(place, 0), $"    // These members of interfaces were not found in the game.{code}{Indent(type)}");
+    }
+
+    /// <summary>The types which are needed to write a member</summary>
+    private static IEnumerable<ITypeSymbol> TypesOf(ISymbol member)
+    {
+        return member switch
+        {
+            IMethodSymbol method => method.Parameters.Select(p => p.Type).Append(method.ReturnType),
+            IPropertySymbol property => property.Parameters.Select(p => p.Type).Append(property.Type),
+            IEventSymbol @event => new[] { @event.Type },
+            _ => Array.Empty<ITypeSymbol>(),
+        };
+    }
+
+    private static bool IsUnknown(ITypeSymbol type)
+    {
+        return type switch
+        {
+            IArrayTypeSymbol array => IsUnknown(array.ElementType),
+            IPointerTypeSymbol pointer => IsUnknown(pointer.PointedAtType),
+            INamedTypeSymbol named => named.TypeKind == TypeKind.Error || named.TypeArguments.Any(IsUnknown),
+            _ => type.TypeKind == TypeKind.Error,
+        };
+    }
+
+    /// <summary>The operator which must exist together with another one</summary>
+    private static (TextSpan, string)? AddOperator(OperatorDeclarationSyntax other)
+    {
+        string[] pairs = { "<", ">", "<=", ">=", "==", "!=", "true", "false" };
+        int index = other == null ? -1 : Array.IndexOf(pairs, other.OperatorToken.Text);
+        if (index < 0)
+        {
+            return null;
+        }
+        string start = "\n" + Indent(other);
+        string code = $"{other.Modifiers} {other.ReturnType} operator {pairs[index ^ 1]}{other.ParameterList}";
+        return (new TextSpan(other.Span.End, 0), $"\n{start}// This operator was not found in the game.{start}{code}{start}{{{start}    {Failure}{start}}}");
+    }
+
+    private static string EscapeName(string name)
+    {
+        return SyntaxFacts.GetKeywordKind(name) == SyntaxKind.None ? name : "@" + name;
     }
 
     private static (TextSpan, string)? AddValue(SyntaxNode node, BlockSyntax body)

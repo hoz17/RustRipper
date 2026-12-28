@@ -27,6 +27,12 @@ With this file, do not use `cargo build --target …`: build scripts would then 
 - **Windows on x86 and ARM64** are built on x64 with [llvm-mingw](https://github.com/mstorsjo/llvm-mingw). Set `linker` to its `i686-w64-mingw32-clang.exe` or `aarch64-w64-mingw32-clang.exe`, and `-Cdlltool` to the `dlltool` beside it. If the linker for x64 is `ld.lld.exe` as above, set `CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER` to `x86_64-w64-mingw32-clang.exe` while building for them, and copy `libgcc.a` and `libgcc_eh.a` of the Rust toolchain into its folder `x86_64-w64-mingw32/lib`.
 - **macOS** is built on a Mac with the Xcode tools: `python3 tools/package.py`.
 
+### Logo and pictures
+
+`tools/logo.py` draws the logo and writes it to `assets` as SVG, PNG and icons. `crates/rustripper/build.rs` puts the icon into the programs for Windows.
+
+The pictures in `docs/images` show a public sample game, never a private one. The app takes them itself: build it with `--features screenshots` and set `RUSTRIPPER_PICTURES` to `<folder>|<file>|<file>…`. See `screenshots.rs`.
+
 ## Before a commit
 
 ```

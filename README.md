@@ -1,31 +1,83 @@
-# RustRipper
+<p align="center"><img src="assets/logo.svg" width="128" alt="The logo of RustRipper"></p>
+<h1 align="center">RustRipper</h1>
+<p align="center">Opens Unity games, shows their files in the app, and exports them as a Unity project.</p>
+<p align="center"><b>English</b> · <a href="README.vi.md">Tiếng Việt</a> · <a href="https://github.com/hoz17/RustRipper/releases">Download</a></p>
 
-**English** | [Tiếng Việt](README.vi.md)
+![A character of the sample game as a 3D model](docs/images/en/model.png)
 
-RustRipper opens Unity games, shows their files in the app, and exports them to a folder. It is written in Rust and has its own window, without a web page.
+RustRipper is written in Rust and has its own window, without a web page.
 
 > **Work in progress.** Recovered code can be wrong even where nothing is marked as missing.
 
+## Pictures
+
+<table>
+<tr>
+<td width="50%"><img src="docs/images/en/code.png" alt="C# code from an IL2CPP game"><br><sub>C# code from an IL2CPP game</sub></td>
+<td width="50%"><img src="docs/images/en/interface.png" alt="A user interface as the game shows it"><br><sub>A user interface as the game shows it</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/images/en/scenery.png" alt="Prefabs and scenes in 3D"><br><sub>Prefabs and scenes in 3D</sub></td>
+<td width="50%"><img src="docs/images/en/texture.png" alt="Textures and sprites"><br><sub>Textures and sprites</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/images/en/shader.png" alt="Shaders as readable HLSL"><br><sub>Shaders as readable HLSL</sub></td>
+<td width="50%"><img src="docs/images/en/sound.png" alt="Sounds"><br><sub>Sounds</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/images/en/export.png" alt="Export of a whole project or a selection"><br><sub>Export of a whole project or a selection</sub></td>
+<td width="50%"><img src="docs/images/en/settings.png" alt="Settings, here in the light theme"><br><sub>Settings, here in the light theme</sub></td>
+</tr>
+</table>
+
+The pictures show *Trash Dash*, the [Endless Runner Sample Game](https://github.com/Unity-Technologies/EndlessRunnerSampleGame) by Unity Technologies, which was built for Android with IL2CPP. The game and its images belong to Unity Technologies.
+
 ## What works
 
-- Open a game folder, an APK, or asset bundles.
-- Browse the files in a tree like the one of a git repository, search them and filter them by type.
-- View code, textures and sprites, audio clips, videos, 3D models, prefabs and user interfaces in the app.
-- Export everything, or a selection, to a folder. Textures can be PNG, TGA, BMP or JPEG, sounds WAV or the original format, and sprites and meshes can also be written as PNG and OBJ files.
-- Change the look of the window, how games are opened and what is exported in the settings.
-- Decompile shaders with programs for Vulkan, OpenGL, Direct3D 11 or Metal to readable HLSL.
-- See when there is a new version, and install it with one click. This can be turned off.
-- Decompile C# scripts:
-  - **Mono games:** from the assemblies.
-  - **IL2CPP games:** from the ARM64 program. Parts which cannot be read become comments, the rest of the method stays.
-- Make exported scripts compile: an installed Unity editor checks them, and statements with errors become comments.
+✅ works · 🟡 works in part · ❌ does not work
 
-## What is missing
+| Content of a game | In the app | Export | Notes |
+|---|:---:|:---:|---|
+| Scripts, Mono | ✅ | ✅ | C# from the assemblies |
+| Scripts, IL2CPP on ARM64 | ✅ | ✅ | C# from the machine code. Parts which cannot be read become comments |
+| Scripts, IL2CPP on other processors | 🟡 | 🟡 | Only declarations |
+| Scripts which compile in Unity | – | ✅ | An installed editor checks them after the export. Statements with errors become comments. Many errors stay if the names of a game are hidden |
+| Textures, sprites | ✅ | ✅ | PNG, TGA, BMP or JPEG |
+| Sounds | ✅ | ✅ | The original format or WAV |
+| Videos | 🟡 | ✅ | Played only on Windows |
+| Meshes | ✅ | ✅ | For Unity, and as OBJ |
+| Prefabs, scenes | ✅ | ✅ | 3D view, tree of objects, text |
+| User interfaces with a canvas | ✅ | ✅ | Images, texts, layouts and masks. What scripts add while the game runs is missing |
+| UI Toolkit, particles | ❌ | ✅ | No preview, only text |
+| Shaders for Vulkan, OpenGL, Direct3D 11, Metal | ✅ | ✅ | HLSL with variants for keywords. Metal was only tried with files which Unity built for iOS, not with a published game |
+| Shaders which the tools of Apple compiled | ❌ | 🟡 | Only a skeleton with the properties |
+| Animation clips, animator controllers | 🟡 | ✅ | Shown as text. The editor of Unity 6 loads them, and they match the original files of the sample game |
+| Materials, fonts, texts, other assets | ✅ | ✅ | |
 
-- Shaders for Metal were only tried with files which Unity built for iOS, not with a published game.
-- Animation clips and controllers are written in the format of the Unity editor, but were not opened in it yet. The app shows them as text.
-- IL2CPP games for other processors than ARM64 only get declarations without method bodies.
-- Videos are only played on Windows. Other systems can export them.
+| Games and computers | |
+|---|---|
+| Opened without unpacking | Game folders, APK, XAPK, OBB, IPA, asset bundles, `.assets` files |
+| Windows x64 and x86, macOS on Apple silicon | ✅ Tried with games, with the same results |
+| Windows on ARM64 | 🟡 Built, but not tried on such a computer |
+| Linux | ❌ Not built yet |
+| Languages, new versions | English and Vietnamese. New versions are found while the app is open, which can be turned off |
+
+## Measurements
+
+Everybody can check the first column, because the source of this game is public. The other two are published games.
+
+| | Trash Dash, IL2CPP | Game 1, IL2CPP | Game 2, Mono |
+|---|---:|---:|---:|
+| Methods with code | 69 226 | 130 939 | 220 229 |
+| Read without gaps | 62 809 (90.7 %) | 117 776 (89.9 %) | 220 224 (99.99 %) |
+| The same for the code of the game itself | 591 of 600 (98.5 %) | 7 371 of 7 444 (99.0 %) | all |
+| Compile errors of all scripts before the repair | 156 | 155 | 105 |
+| Statements and methods which became comments | 106 and 8 | 120 and 30 | 61 and 43 |
+| … of them in the code of the game itself | 0 | 1 | 1 |
+| **Compile errors in Unity 6 after the repair** | **0** | **0** | **0** |
+| Passes of shaders which became HLSL | 244 of 246 | | |
+
+"Without gaps" does not mean correct. More figures and the known problems are in [docs/status.md](docs/status.md).
 
 ## Download
 
@@ -46,7 +98,7 @@ The programs are not signed, so the system may show a warning at the first start
 cargo build --release
 ```
 
-Tested with Rust 1.100. No C compiler is needed. The app is `target/release/RustRipper`, the command line is `target/release/rustripper-cli`:
+Tested with Rust 1.100. No C compiler is needed. `python tools/logo.py` draws the logo. The app is `target/release/RustRipper`, the command line is `target/release/rustripper-cli`:
 
 ```
 rustripper-cli export <game> --output <folder>

@@ -1,6 +1,6 @@
 # Status
 
-State of 2026-12-28, version 0.0.7. Change this file together with the code.
+State of 2026-12-28, version 0.0.8. Change this file together with the code.
 
 ## What works
 
@@ -15,24 +15,24 @@ State of 2026-12-28, version 0.0.7. Change this file together with the code.
 | Compiling all scripts of a project | Without errors, if a Unity editor is installed and the names of the game are not hidden. See [below](#compile-errors) |
 | Shaders with programs for Vulkan, OpenGL, Direct3D 11 or Metal | Readable HLSL. Each pass has one variant for each keyword, or all of them. All of them compile in the editor of Unity 6 |
 | Shaders of iOS games which were compiled by the tools of Apple | Only a skeleton with the properties. This has not been seen in a game yet |
-| Animation clips and controllers | Written in the format of the editor. They match the original files of a project, but were not opened in the editor yet |
+| Animation clips and controllers | Written in the format of the editor. The editor loads them, and they match the original files of two projects. See [below](#animations) |
 | Windows on x64 and x86, macOS on Apple silicon | Tried with games. The results are the same |
 | Windows on ARM64 | Built, but not tried on such a computer |
 | User interfaces with a canvas | Drawn as an image in the app. Particles, UI Toolkit and shaders of the game are missing |
 
 ## Measurements
 
-Measured with one game of each kind, so other games can give other results.
+Measured with three games, so others can give other results. Trash Dash is the [Endless Runner Sample Game](https://github.com/Unity-Technologies/EndlessRunnerSampleGame) by Unity Technologies, built for Android. Its source is public, so everybody can check these figures.
 
-| | Mono, Unity 6000.3 | IL2CPP ARM64, Unity 6000.3 |
-|---|---|---|
-| Methods with code | 220 229 | 130 939 |
-| Read without gaps | 220 224 | 117 776 (89.9 %) |
-| The same for the code of the game itself | all | 7 371 of 7 444 (99.0 %) |
-| C# files, assemblies | 5 981, 56 | 6 137, 103 |
-| Compile errors of all scripts before the repair | 105 | 155 |
-| Statements and methods which became comments | 61 and 43 | 120 and 30 |
-| Compile errors after the repair | 0 | 0 |
+| | Mono, Unity 6000.3 | IL2CPP ARM64, Unity 6000.3 | Trash Dash, IL2CPP ARM64, Unity 6000.3 |
+|---|---|---|---|
+| Methods with code | 220 229 | 130 939 | 69 226 |
+| Read without gaps | 220 224 | 117 776 (89.9 %) | 62 809 (90.7 %) |
+| The same for the code of the game itself | all | 7 371 of 7 444 (99.0 %) | 591 of 600 (98.5 %) |
+| C# files, assemblies | 5 981, 56 | 6 137, 103 | 1 693, 26 |
+| Compile errors of all scripts before the repair | 105 | 155 | 156 |
+| Statements and methods which became comments | 61 and 43 | 120 and 30 | 106 and 8 |
+| Compile errors after the repair | 0 | 0 | 0 |
 
 Shaders of two Android games with programs for Vulkan, and of two Windows games with programs for Direct3D 11:
 
@@ -54,9 +54,9 @@ For Metal, there was no game to try. Instead, Unity 6 built 148 shaders and mate
 
 ### Compile errors
 
-All scripts of a project are compiled like in Unity 6000.3: with C# 9, the .NET Framework profile, and one assembly for each `.asmdef` file. The projects of both games were also opened in the editor itself, which compiled them without errors and loaded their assemblies. For the Mono game, this was only done with the scripts and the settings.
+All scripts of a project are compiled like in Unity 6000.3: with C# 9, the .NET Framework profile, and one assembly for each `.asmdef` file. The projects of all three games were also opened in the editor itself, which compiled them without errors and loaded their assemblies. For the Mono game, this was only done with the scripts and the settings.
 
-The errors which are left before the repair are nearly all in packages such as the Input System and the Universal Render Pipeline. In the code of each of the two games itself, one method was changed. The repair only makes the scripts compile: what became a comment does not run. Nothing is lost, because the comments have the code. Search for `Does not compile`.
+The errors which are left before the repair are nearly all in packages such as the Input System and the Universal Render Pipeline. In the code of each of the first two games itself, one method was changed, and none in the one of Trash Dash. The repair only makes the scripts compile: what became a comment does not run. Nothing is lost, because the comments have the code. Search for `Does not compile`.
 
 Without an installed editor, the errors of the third line are in the project.
 
@@ -64,11 +64,19 @@ Versions before 0.0.7 only counted the errors of the scripts of the game itself,
 
 Of the 13 375 calls which the original code of the game has in the compared methods, 13 131 are in the exported scripts. Most of the others are in code which the compiler changed. 17 methods miss calls without a note about it.
 
-These numbers are from two games. Two more were tried shortly before version 0.0.7: in them, tools have hidden the names of methods and fields, and Unity has removed parts which the game does not use. Their scripts had 650 and 1 854 errors, and nearly all of them are in declarations, which the repair cannot change yet.
+Unity removes members which nothing uses. If an interface or an operator needs them, the repair adds them again, and they throw an exception. Search for `not found in the game`.
+
+Two more games were tried, in which tools have hidden the names of methods and fields. Their scripts had 650 and 1 854 errors with version 0.0.7. Nearly all of them are in declarations, which the repair can only change in the cases above, so most of them stay.
 
 "Without gaps" means that each instruction was understood. It does not mean that the C# code is right.
 
 Unity 2021.3 (IL2CPP, x64) was only tried for reading assets and declarations. Programs for iOS can be opened according to the format, but were not tested with a real game.
+
+### Animations
+
+The editor of Unity 6 loaded all 37 clips and 13 controllers of Trash Dash. For 8 clips, the source of the game has a file of its own. All of their curves are there, and the values differ by at most 0.00003. All controllers have the same layers, parameters, states, transitions and numbers of conditions.
+
+Two things are not the same: curves for a position, a rotation or a scale always have all of their parts, also if the original only changes one of them. And clips of the old kind (legacy) lose the setting *Loop Time*, which Unity does not use for them.
 
 ## Known problems
 

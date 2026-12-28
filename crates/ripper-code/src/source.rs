@@ -965,6 +965,10 @@ impl<'a> TypeWriter<'a> {
         let is_automatic = field.is_some() || main.flags & method_flags::ABSTRACT != 0;
         if is_automatic {
             self.add(" {");
+            if field.is_some() && getter.is_none() {
+                // C# needs it, but Unity removes accessors which nothing uses.
+                self.add(" get;");
+            }
         } else {
             self.add("\n");
             self.writer.line("{");
@@ -1117,6 +1121,48 @@ mod tests {
         let text = write_type(&code, &NameIndex::new(&code), None, 1);
         assert!(text.contains("public partial class Icon\n") && text.contains("public class Part\n"), "{text}");
         assert!(!text.contains("UxmlSerializedData"), "{text}");
+    }
+
+    #[test]
+    fn automatic_properties_can_be_read() {
+        let int = Type::Primitive(Primitive::I32);
+        let field = Field {
+            name: "<Size>k__BackingField".into(),
+            flags: 1,
+            field_type: int.clone(),
+            is_volatile: false,
+            constant: None,
+            offset: None,
+            attributes: Vec::new(),
+        };
+        let value = Parameter { name: "value".into(), flags: 0, parameter_type: int.clone(), default: None, attributes: Vec::new() };
+        let setter = Method {
+            name: "set_Size".into(),
+            flags: 6 | method_flags::SPECIAL_NAME,
+            implementation: 0,
+            return_type: Type::Primitive(Primitive::Void),
+            parameters: vec![value],
+            generic_parameters: Vec::new(),
+            attributes: Vec::new(),
+            return_attributes: Vec::new(),
+            overrides: Vec::new(),
+            import: None,
+            body: Body::None,
+        };
+        let size = Property { name: "Size".into(), property_type: int, getter: None, setter: Some(0), attributes: Vec::new() };
+        let mut code = Code::default();
+        code.types.push(TypeDef {
+            name: "Icon".into(),
+            flags: type_flags::PUBLIC,
+            fields: vec![field],
+            methods: vec![setter],
+            properties: vec![size],
+            ..Default::default()
+        });
+        code.assemblies = vec![Assembly { name: "Game".into(), types: 0..1, ..Default::default() }];
+        code.index_names();
+        let text = write_type(&code, &NameIndex::new(&code), None, 0);
+        assert!(text.contains("public int Size { get; set; }"), "{text}");
     }
 
     #[test]

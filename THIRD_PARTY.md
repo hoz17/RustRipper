@@ -141,3 +141,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Pictures in the documents
+
+The pictures in `docs/images` show Trash Dash, the [Endless Runner Sample Game](https://github.com/Unity-Technologies/EndlessRunnerSampleGame). The game with its characters, images and texts belongs to Unity Technologies. It is not part of RustRipper and not under its license.

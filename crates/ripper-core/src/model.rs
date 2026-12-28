@@ -23,6 +23,8 @@ pub struct ModelMesh {
     pub positions: Vec<Vec3>,
     pub normals: Vec<Vec3>,
     pub uvs: Vec<Vec2>,
+    /// The colors of the points, or nothing if there are none
+    pub colors: Vec<Vec3>,
     pub indices: Vec<u32>,
     /// The range of indices of every part. Each one has its own material.
     pub parts: Vec<std::ops::Range<u32>>,
@@ -68,10 +70,15 @@ impl ModelMesh {
             normals: if has_normals { mesh.normals.clone() } else { mesh.computed_normals() },
             // Images start at the top, but texture coordinates at the bottom.
             uvs: mesh.uvs[0].iter().map(|uv| Vec2::new(uv.x, 1.0 - uv.y)).collect(),
+            colors: Vec::new(),
             indices: Vec::new(),
             parts: Vec::new(),
         };
         result.uvs.resize(result.positions.len(), Vec2::ZERO);
+        // Some meshes only have the color black, because their shaders use the other part of it.
+        if mesh.colors.len() == mesh.positions.len() && mesh.colors.iter().any(|color| color.truncate() != Vec3::ZERO) {
+            result.colors = mesh.colors.iter().map(|color| color.truncate()).collect();
+        }
         for part in &mesh.parts {
             let start = result.indices.len() as u32;
             if part.topology == Topology::Triangles {
@@ -90,6 +97,7 @@ impl ModelMesh {
             positions: corners.map(|(x, y, ..)| Vec3::new(x, y, 0.0)).to_vec(),
             normals: vec![Vec3::NEG_Z; 4],
             uvs: corners.map(|(.., u, v)| Vec2::new(u, v)).to_vec(),
+            colors: Vec::new(),
             indices: vec![0, 1, 2, 0, 2, 3],
             parts: vec![0..6],
         }
@@ -106,7 +114,14 @@ impl Model {
     /// A ball with a material.
     pub fn ball(game: &Game, material: AssetId) -> Model {
         let (rows, columns) = (32u32, 64u32);
-        let mut mesh = ModelMesh { positions: Vec::new(), normals: Vec::new(), uvs: Vec::new(), indices: Vec::new(), parts: Vec::new() };
+        let mut mesh = ModelMesh {
+            positions: Vec::new(),
+            normals: Vec::new(),
+            uvs: Vec::new(),
+            colors: Vec::new(),
+            indices: Vec::new(),
+            parts: Vec::new(),
+        };
         for row in 0..=rows {
             for column in 0..=columns {
                 let (u, v) = (column as f32 / columns as f32, row as f32 / rows as f32);
@@ -493,6 +508,14 @@ mod tests {
         let mesh = ModelMesh::new(&Mesh { positions: vec![Vec3::ZERO; 4], parts, ..Mesh::default() });
         assert_eq!(mesh.indices, [0, 1, 2, 2, 1, 0]);
         assert_eq!(mesh.parts, [0..3, 3..3, 3..6]);
+    }
+
+    #[test]
+    fn colors_are_used_if_they_are_visible() {
+        let mesh =
+            |colors: [glam::Vec4; 2]| ModelMesh::new(&Mesh { positions: vec![Vec3::ZERO; 2], colors: colors.into(), ..Mesh::default() });
+        assert_eq!(mesh([glam::Vec4::W, glam::Vec4::new(1.0, 0.5, 0.0, 1.0)]).colors, [Vec3::ZERO, Vec3::new(1.0, 0.5, 0.0)]);
+        assert!(mesh([glam::Vec4::W; 2]).colors.is_empty());
     }
 
     #[test]

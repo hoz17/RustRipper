@@ -68,6 +68,11 @@ impl TextView {
     }
 
     /// Opens the field for searching.
+    #[cfg(feature = "screenshots")]
+    pub fn show_line(&mut self, line: usize) {
+        self.scroll_to = Some(line);
+    }
+
     pub fn start_search(&mut self) {
         self.is_searching = true;
     }
