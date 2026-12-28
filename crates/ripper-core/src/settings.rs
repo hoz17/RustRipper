@@ -345,7 +345,7 @@ fn fill_texture_importer(class_id: i32, texture: &Value, importer: &mut Value) {
 }
 
 /// Files which do not come from assets of the game.
-pub fn project_files(game: &Game, files: &[ProjectFile]) -> Vec<ProjectFile> {
+pub fn project_files(game: &Game, files: &[ProjectFile], assemblies: &[String]) -> Vec<ProjectFile> {
     let create = |path: &str, content: String| ProjectFile {
         path: path.to_owned(),
         kind: FileKind::Project,
@@ -357,7 +357,7 @@ pub fn project_files(game: &Game, files: &[ProjectFile]) -> Vec<ProjectFile> {
     };
     let mut result = vec![create("ProjectSettings/ProjectVersion.txt", format!("m_EditorVersion: {}\n", game.version))];
     if game.version >= UnityVersion::first(2017, 2) {
-        result.push(create("Packages/manifest.json", package_manifest(game.version)));
+        result.push(create("Packages/manifest.json", package_manifest(game.version, assemblies)));
     }
     if let Some(text) = editor_build_settings(game, files) {
         result.push(create("ProjectSettings/EditorBuildSettings.asset", text));
@@ -420,7 +420,9 @@ fn editor_settings(game: &Game) -> Option<String> {
 }
 
 /// The modules of the engine. Other packages are part of the exported scripts.
-fn package_manifest(version: UnityVersion) -> String {
+///
+/// Unity does not open a project with modules which it does not have. The newer ones are only there if the game has them.
+fn package_manifest(version: UnityVersion, assemblies: &[String]) -> String {
     let mut modules = vec![
         "ai",
         "androidjni",
@@ -457,6 +459,26 @@ fn package_manifest(version: UnityVersion) -> String {
     if version < UnityVersion::first(2019, 1) {
         modules.retain(|m| *m != "androidjni");
     }
+    if version >= UnityVersion::first(6000, 0) {
+        let new = ["accessibility", "adaptiveperformance", "amd", "hierarchycore", "nvidia", "vectorgraphics"];
+        let is_used = |module: &&str| assemblies.iter().any(|a| a.to_lowercase() == format!("unityengine.{module}module"));
+        modules.extend(new.iter().filter(|m| is_used(m)));
+        modules.sort_unstable();
+    }
     let list: Vec<String> = modules.iter().map(|m| format!("    \"com.unity.modules.{m}\": \"1.0.0\"")).collect();
     format!("{{\n  \"dependencies\": {{\n{}\n  }}\n}}\n", list.join(",\n"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_modules_are_only_used_with_their_versions() {
+        let assemblies = ["UnityEngine.AdaptivePerformanceModule".to_owned(), "UnityEngine.CoreModule".to_owned()];
+        let has = |version: &str, module: &str| package_manifest(version.parse().unwrap(), &assemblies).contains(module);
+        assert!(has("6000.3.16f1", "com.unity.modules.adaptiveperformance") && has("6000.3.16f1", "com.unity.modules.xr"));
+        assert!(!has("6000.3.16f1", "nvidia") && !has("6000.3.16f1", "core"));
+        assert!(!has("2022.3.1f1", "adaptiveperformance"));
+    }
 }

@@ -18,6 +18,7 @@ RustRipper opens Unity games, shows their files in the app, and exports them to 
 - Decompile C# scripts:
   - **Mono games:** from the assemblies.
   - **IL2CPP games:** from the ARM64 program. Parts which cannot be read become comments, the rest of the method stays.
+- Make exported scripts compile: an installed Unity editor checks them, and statements with errors become comments.
 
 ## What is missing
 

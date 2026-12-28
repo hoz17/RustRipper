@@ -95,3 +95,13 @@ Compilers copy short methods into their callers. The result would use private fi
 - **A wrong match in `inlined`** hides code. It is better to leave private members in the code than to accept a match which does not fit completely.
 
 Known limits are in [status.md](status.md), the tools for finding errors in [development.md](development.md).
+
+## Scripts which compile
+
+Two parts make sure that the scripts of a whole project compile.
+
+**While the code is written.** `rules` and `conform` add what C# needs and the virtual machine does not: conversions, the class of a hidden method, full names. `needs` collects private members which other files use, so that these become `internal`. `engine` replaces members of Unity which are not public by `HiddenMember`, a small class which finds them by their names. `names` knows the public types of .NET and Unity from `data/type_names.txt`, because a short name must not mean two of them. The example `type_names` creates this file from the libraries of an editor.
+
+**After the export.** `repair` compiles `data/repair.cs` with the compiler of an installed editor and runs it with the .NET of the editor. This program compiles all assemblies of the project like Unity does, and changes the smallest part around each error: a value is added, a statement becomes a comment, or at last the body of a method. It repeats this up to 14 times, because a change can cause other errors. It only gets the scripts of the export and does not change others.
+
+Code can compile and still call the wrong method. C# prefers methods of the class itself to those of its parents, methods without type parameters to those with them, and all of these to extension methods. `rules::use_owner` and `Writer::has_own_method` compare the call with what C# would choose. A script which looks for methods that only call themselves is a quick test for this.

@@ -107,6 +107,16 @@ Thư mục xuất ra có cấu trúc của project Unity: `Assets`, `Packages`, 
 
 Trong cài đặt có thể xuất thêm từng sprite dạng PNG và từng mesh dạng OBJ cho các phần mềm khác. Chúng nằm trong thư mục `Extra` cạnh `Assets`, nên Unity không import.
 
+### Script compile được
+
+Unity không chạy script nào khi còn một lỗi compile. Vì vậy sau khi xuất toàn bộ script, ứng dụng compile thử chúng bằng Unity Editor trên máy bạn. Việc này mất khoảng nửa phút và chỉ chạy trong lúc xuất.
+
+- Câu lệnh bị lỗi được chuyển thành comment, phần còn lại của method giữ nguyên. Nếu vẫn chưa hết lỗi thì cả thân method mới thành comment và ném exception.
+- Cửa sổ xuất cho biết đã sửa bao nhiêu chỗ. Tìm `Does not compile` để xem các chỗ đó.
+- Chỉ script của chính lần xuất đó bị sửa, các file khác trong thư mục giữ nguyên.
+- Editor cài bằng Unity Hub được tự tìm thấy, ưu tiên đúng phiên bản của game rồi đến bản mới hơn gần nhất. Có thể chọn editor khác trong cài đặt hoặc bằng `--editor`. Tính năng này mới thử với Unity 6000.3. Editor phải có hai thư mục `DotNetSdkRoslyn` và `NetCoreRuntime` trong `Editor/Data`, các bản cũ không có.
+- Nếu máy không có Unity, hoặc bạn tắt trong cài đặt (`--check no`), script được ghi nguyên như khi đọc được.
+
 Dùng bằng dòng lệnh:
 
 ```
@@ -125,6 +135,8 @@ rustripper-cli export <game> --output <thư mục> [--only <chữ có trong đư
 | `--meta` | `yes`, `no` |
 | `--sprite-images` | `no`, `yes` |
 | `--mesh-models` | `no`, `yes` |
+| `--check` | `yes`, `no`: có compile thử script hay không |
+| `--editor` | Thư mục Unity Editor, nếu Unity Hub không biết |
 
 ## Đọc code được khôi phục
 
@@ -142,8 +154,8 @@ Script của game Mono lấy từ code .NET nên rất gần bản gốc. Script
 | Phần | Tình trạng |
 |---|---|
 | Đọc game, ảnh, âm thanh, video, model, prefab, scene | Dùng được |
-| Script của game Mono | Dùng được, còn ít lỗi compile |
-| Script của game IL2CPP ARM64 | Đọc được phần lớn, còn ít lỗi compile. Code vẫn có thể khác bản gốc |
+| Script của game Mono | Dùng được, compile không lỗi nếu máy có Unity |
+| Script của game IL2CPP ARM64 | Đọc được phần lớn, compile không lỗi nếu máy có Unity. Code vẫn có thể khác bản gốc |
 | Script của game IL2CPP khác | Chỉ có khai báo |
 | Shader có chương trình Vulkan, OpenGL, Direct3D 11 hoặc Metal | Đọc được, mỗi từ khóa một biến thể (hoặc tất cả). Toàn bộ shader của ba game đã thử đều biên dịch được trong Unity 6 |
 | Shader game iOS đã biên dịch sẵn bằng công cụ của Apple | Chỉ có khung (chưa gặp game nào như vậy) |

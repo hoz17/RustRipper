@@ -1,6 +1,6 @@
 # Status
 
-State of 2026-12-26, version 0.0.6. Change this file together with the code.
+State of 2026-12-28, version 0.0.7. Change this file together with the code.
 
 ## What works
 
@@ -9,9 +9,10 @@ State of 2026-12-26, version 0.0.6. Change this file together with the code.
 | Game folders, APK, XAPK, OBB, IPA, asset bundles | Works |
 | Textures, sprites, sounds, videos, fonts, texts | Works |
 | Meshes, prefabs, scenes, materials, other assets | Works |
-| Scripts of Mono games | Works, with few compile errors |
-| Scripts of IL2CPP games for ARM64 | Mostly readable, not free of errors |
+| Scripts of Mono games | Works |
+| Scripts of IL2CPP games for ARM64 | Mostly readable. The code can differ from the original |
 | Scripts of IL2CPP games for other processors | Only declarations |
+| Compiling all scripts of a project | Without errors, if a Unity editor is installed. See [below](#compile-errors) |
 | Shaders with programs for Vulkan, OpenGL, Direct3D 11 or Metal | Readable HLSL. Each pass has one variant for each keyword, or all of them. All of them compile in the editor of Unity 6 |
 | Shaders of iOS games which were compiled by the tools of Apple | Only a skeleton with the properties. This has not been seen in a game yet |
 | Animation clips and controllers | Written in the format of the editor. They match the original files of a project, but were not opened in the editor yet |
@@ -26,7 +27,10 @@ Measured with one game of each kind, so other games can give other results.
 | Methods with code | 220 229 | 130 939 |
 | Read without gaps | 220 224 | 117 776 (89.9 %) |
 | The same for the code of the game itself | all | 7 371 of 7 444 (99.0 %) |
-| Compile errors | 195 in 6 171 files | 23 in 798 files of the game itself |
+| C# files, assemblies | 5 981, 56 | 6 137, 103 |
+| Compile errors of all scripts before the repair | 105 | 155 |
+| Statements and methods which became comments | 61 and 43 | 120 and 30 |
+| Compile errors after the repair | 0 | 0 |
 
 Shaders of two Android games with programs for Vulkan, and of two Windows games with programs for Direct3D 11:
 
@@ -46,7 +50,15 @@ Of the 1 866 programs for OpenGL in the Android games, 1 846 can be read. The fi
 
 For Metal, there was no game to try. Instead, Unity 6 built 148 shaders and materials for iOS and for Android. All 360 passes with 2 041 variants can be read, and the HLSL compiles in the editor. With the same inputs, 4 582 of 4 592 programs give the same results as the ones for Vulkan. The others compare depths in another way for Metal, or their outputs could not be matched. Unity for macOS may store Metal programs in the compiled form of Apple, which cannot be read.
 
-The scripts of the game itself are compiled against the assemblies of the original project. 7 of the 23 errors come from these assemblies and not from the scripts. Numbers in this file before version 0.0.5 were measured with made-up assemblies and are much higher.
+### Compile errors
+
+All scripts of a project are compiled like in Unity 6000.3: with C# 9, the .NET Framework profile, and one assembly for each `.asmdef` file. The projects of both games were also opened in the editor itself, which compiled them without errors and loaded their assemblies. For the Mono game, this was only done with the scripts and the settings.
+
+The errors which are left before the repair are nearly all in packages such as the Input System and the Universal Render Pipeline. In the code of each of the two games itself, one method was changed. The repair only makes the scripts compile: what became a comment does not run. Nothing is lost, because the comments have the code. Search for `Does not compile`.
+
+Without an installed editor, the errors of the third line are in the project.
+
+Versions before 0.0.7 only counted the errors of the scripts of the game itself, which were 23. The whole project of the IL2CPP game had 6 668 errors at that time, and the one of the Mono game 313.
 
 Of the 13 375 calls which the original code of the game has in the compared methods, 13 131 are in the exported scripts. Most of the others are in code which the compiler changed. 17 methods miss calls without a note about it.
 

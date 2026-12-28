@@ -99,6 +99,16 @@ The folder gets the structure of a Unity project: `Assets`, `Packages` and `Proj
 
 The settings have two choices for other programs than Unity: each sprite as a PNG image, and each mesh as an OBJ model. These files are in the folder `Extra` beside `Assets`, so Unity does not import them.
 
+### Scripts which compile
+
+Unity runs no script while one of them has an error. So after an export with all scripts, they are compiled with the Unity editor on your computer. This takes about half a minute and happens only during an export.
+
+- A statement with an error becomes a comment, and the rest of its method stays. Only if this does not help, the body of the method becomes a comment as a whole and throws an exception.
+- The export window tells how much was changed. Search for `Does not compile` to find the places.
+- Only scripts of the same export are changed, no other files in the folder.
+- Editors which were installed with Unity Hub are found. The one with the version of the game is preferred, then the next newer one. Another one can be chosen in the settings or with `--editor`. This was tried with Unity 6000.3. An editor is only used if it has the folders `DotNetSdkRoslyn` and `NetCoreRuntime` in `Editor/Data`, which old ones do not.
+- Without an editor, or if you turn this off in the settings (`--check no`), the scripts are written as they are.
+
 ### Command line
 
 ```
@@ -119,6 +129,8 @@ rustripper-cli export <game>... --output <folder> [--only <text>]
 | `--meta` | `yes`, `no` |
 | `--sprite-images` | `no`, `yes` |
 | `--mesh-models` | `no`, `yes` |
+| `--check` | `yes`, `no`: whether the scripts are compiled |
+| `--editor` | The folder of a Unity editor, if Unity Hub does not know it |
 
 ## Reading recovered code
 
@@ -140,4 +152,4 @@ Scripts of Mono games come from .NET code and are close to the original. Scripts
 | "the game has no code which can be read" | The program or `global-metadata.dat` is missing. Split games have them in different APK files: open all of them. |
 | Objects look wrong in Unity | Not all shaders can be decompiled, see [status.md](status.md). |
 | "The files … cannot be replaced" during an update | The folder of the program is protected, for example in `Program Files`. Move the program to another folder, or unpack the zip file there yourself. |
-| An exported project has compile errors | Expected for IL2CPP games at the moment, see [status.md](status.md). |
+| An exported project has compile errors | Install the Unity version of the game, or choose the editor in the settings, and export all scripts again. See [Scripts which compile](#scripts-which-compile). |

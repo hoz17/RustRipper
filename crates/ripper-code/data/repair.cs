@@ -50,12 +50,12 @@ internal static class Program
         Parallel.ForEach(project.Compilations, parallel, compilation =>
         {
             var editor = new Editor();
-            List<Diagnostic> errors = Errors(compilation.GetDiagnostics());
+            List<Diagnostic> errors = Errors(compilation.GetDiagnostics().Concat(project.Generated[compilation]));
             Interlocked.Add(ref found, errors.Count);
             for (int round = 0; round < Rounds && errors.Count > 0; round++)
             {
                 var trees = new List<SyntaxTree>();
-                foreach (IGrouping<SyntaxTree, Diagnostic> group in errors.Where(e => e.Location.SourceTree != null).GroupBy(e => e.Location.SourceTree))
+                foreach (IGrouping<SyntaxTree, Diagnostic> group in errors.Where(e => project.Scripts.Contains(e.Location.SourceTree?.FilePath)).GroupBy(e => e.Location.SourceTree))
                 {
                     SyntaxTree tree = editor.Repair(compilation, group.Key, group.ToList());
                     if (tree != null)
@@ -81,7 +81,7 @@ internal static class Program
             foreach (Diagnostic error in errors.Count > 0 ? Errors(compilation.GetDiagnostics()) : errors)
             {
                 FileLinePositionSpan place = error.Location.GetLineSpan();
-                string file = place.Path == null ? compilation.AssemblyName : Path.GetRelativePath(args[0], place.Path).Replace('\\', '/');
+                string file = string.IsNullOrEmpty(place.Path) ? compilation.AssemblyName : Path.GetRelativePath(args[0], place.Path).Replace('\\', '/');
                 left.Add($"{file}({place.StartLinePosition.Line + 1}): {error.Id} {error.GetMessage(System.Globalization.CultureInfo.InvariantCulture)}");
             }
             Say("done");
@@ -120,9 +120,17 @@ internal sealed class Project
 {
     public readonly List<CSharpCompilation> Compilations;
 
+    /// <summary>The paths of the scripts, which are the only files that can be changed</summary>
+    public readonly HashSet<string> Scripts;
+
+    /// <summary>The messages of the code generators for each compilation</summary>
+    public readonly Dictionary<CSharpCompilation, IEnumerable<Diagnostic>> Generated = new Dictionary<CSharpCompilation, IEnumerable<Diagnostic>>();
+
     /// <summary>Files which start with a byte order mark</summary>
     public readonly HashSet<string> Marked = new HashSet<string>();
 
+    private readonly List<ISourceGenerator> m_Generators;
+    private readonly CSharpParseOptions m_Options;
     private readonly Dictionary<string, CSharpCompilation> m_Done = new Dictionary<string, CSharpCompilation>();
     private readonly Dictionary<string, List<string>> m_References = new Dictionary<string, List<string>>();
     private readonly ConcurrentDictionary<string, ConcurrentBag<SyntaxTree>> m_Trees = new ConcurrentDictionary<string, ConcurrentBag<SyntaxTree>>();
@@ -130,7 +138,8 @@ internal sealed class Project
 
     public Project(string assets, string data, string[] scripts, string editorVersion, ParallelOptions parallel)
     {
-        AddLibraries(assets, data);
+        Scripts = new HashSet<string>(scripts);
+        AddLibraries(assets, data, UnusedModules(assets, data));
         var folders = new Dictionary<string, string>();
         foreach (string file in Directory.GetFiles(assets, "*.asmdef", SearchOption.AllDirectories))
         {
@@ -147,6 +156,8 @@ internal sealed class Project
             symbols.Add($"UNITY_{version}");
         }
         var options = new CSharpParseOptions(LanguageVersion.CSharp9, DocumentationMode.None, SourceCodeKind.Regular, symbols);
+        m_Options = options;
+        m_Generators = FindGenerators(Path.Combine(data, "Tools/BuildPipeline/Unity.SourceGenerators"));
         Parallel.ForEach(scripts.Where(File.Exists), parallel, file =>
         {
             byte[] bytes = File.ReadAllBytes(file);
@@ -187,7 +198,44 @@ internal sealed class Project
         return path.Contains("/Assembly-CSharp-firstpass/") || path.Contains("/Assets/Plugins/") ? "Assembly-CSharp-firstpass" : "Assembly-CSharp";
     }
 
-    private void AddLibraries(string assets, string data)
+    /// <summary>The modules of the engine which the project does not use, like `UnityEngine.VehiclesModule`. Unity hides them.</summary>
+    private static HashSet<string> UnusedModules(string assets, string data)
+    {
+        const string Prefix = "com.unity.modules.";
+        var unused = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        string packages = Path.Combine(data, "Resources/PackageManager/BuiltInPackages");
+        string manifest = Path.Combine(assets, "../Packages/manifest.json");
+        if (!Directory.Exists(packages) || !File.Exists(manifest))
+        {
+            return unused;
+        }
+        IEnumerable<string> Names(string file) => Regex.Matches(File.ReadAllText(file), "\"(com\\.unity\\.[^\"]*)\"\\s*:").Cast<Match>().Select(m => m.Groups[1].Value);
+        var used = new HashSet<string>();
+        var next = new Stack<string>(Names(manifest));
+        while (next.Count > 0)
+        {
+            string name = next.Pop();
+            string package = Path.Combine(packages, name, "package.json");
+            if (used.Add(name) && File.Exists(package))
+            {
+                foreach (string other in Names(package))
+                {
+                    next.Push(other);
+                }
+            }
+        }
+        foreach (string folder in Directory.GetDirectories(packages, Prefix + "*"))
+        {
+            string name = Path.GetFileName(folder);
+            if (!used.Contains(name))
+            {
+                unused.Add($"UnityEngine.{name.Substring(Prefix.Length)}Module");
+            }
+        }
+        return unused;
+    }
+
+    private void AddLibraries(string assets, string data, HashSet<string> unused)
     {
         string api = new[] { "UnityReferenceAssemblies/unity-4.8-api", "MonoBleedingEdge/lib/mono/4.7.1-api" }
             .Select(p => Path.Combine(data, p)).First(Directory.Exists);
@@ -201,7 +249,7 @@ internal sealed class Project
             {
                 AssemblyName.GetAssemblyName(file);
                 string name = Path.GetFileNameWithoutExtension(file);
-                if (!m_Libraries.ContainsKey(name))
+                if (!m_Libraries.ContainsKey(name) && !unused.Contains(name))
                 {
                     m_Libraries.Add(name, MetadataReference.CreateFromFile(file));
                 }
@@ -229,7 +277,38 @@ internal sealed class Project
         var options = new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true, concurrentBuild: false);
         IEnumerable<MetadataReference> libraries = m_Libraries.Where(l => !m_Trees.ContainsKey(l.Key)).Select(l => l.Value);
         CSharpCompilation result = CSharpCompilation.Create(name, trees.OrderBy(t => t.FilePath, StringComparer.Ordinal), libraries.Concat(own), options);
+        IEnumerable<Diagnostic> messages = Array.Empty<Diagnostic>();
+        if (m_Generators.Count > 0)
+        {
+            GeneratorDriver driver = CSharpGeneratorDriver.Create(m_Generators, null, m_Options);
+            driver.RunGeneratorsAndUpdateCompilation(result, out Compilation updated, out var diagnostics);
+            result = (CSharpCompilation)updated;
+            messages = diagnostics;
+        }
+        Generated[result] = messages;
         m_Done[name] = result;
+        return result;
+    }
+
+    /// <summary>The editor adds code to some classes, for example to those for UI Toolkit.</summary>
+    private static List<ISourceGenerator> FindGenerators(string folder)
+    {
+        var result = new List<ISourceGenerator>();
+        foreach (string file in Directory.Exists(folder) ? Directory.GetFiles(folder, "*.dll") : Array.Empty<string>())
+        {
+            try
+            {
+                foreach (Type type in Assembly.LoadFrom(file).GetTypes().Where(t => t.IsDefined(typeof(GeneratorAttribute), false)))
+                {
+                    object generator = Activator.CreateInstance(type);
+                    result.Add(generator as ISourceGenerator ?? ((IIncrementalGenerator)generator).AsSourceGenerator());
+                }
+            }
+            catch (Exception)
+            {
+                // The scripts can be checked without it.
+            }
+        }
         return result;
     }
 }
@@ -313,6 +392,12 @@ internal sealed class Editor
     private (TextSpan, string)? Change(SemanticModel model, Diagnostic error, SyntaxNode node, SyntaxNode member)
     {
         AttributeListSyntax attribute = node.AncestorsAndSelf().OfType<AttributeListSyntax>().FirstOrDefault();
+        if (attribute == null && !error.Id.StartsWith("CS", StringComparison.Ordinal))
+        {
+            // A code generator cannot use the class or member.
+            MemberDeclarationSyntax target = node.AncestorsAndSelf().OfType<MemberDeclarationSyntax>().FirstOrDefault();
+            attribute = target?.AttributeLists.FirstOrDefault(l => l.ToString().Contains("Uxml"));
+        }
         if (attribute != null)
         {
             Statements++;

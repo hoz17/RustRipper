@@ -409,6 +409,7 @@ impl<'a> TypeWriter<'a> {
             _ if definition.flags & type_flags::SEALED != 0 => "sealed ",
             _ => "",
         });
+        self.add(if self.has_generated_part(definition) { "partial " } else { "" });
         self.add(match definition.kind {
             Kind::Interface => "interface ",
             Kind::Struct => "struct ",
@@ -489,11 +490,22 @@ impl<'a> TypeWriter<'a> {
         }
         for &nested in &definition.nested {
             let is_wanted = !is_generated(self.code.get(nested)) || self.widened.contains(&Member::Generated(nested));
-            if is_wanted && !self.is_fixed_buffer(definition, nested) {
+            // The editor creates this class again.
+            let is_known = self.is_interface_part(definition) && *self.code.get(nested).name == *"UxmlSerializedData";
+            if is_wanted && !is_known && !self.is_fixed_buffer(definition, nested) {
                 separate(self, true);
                 self.write_type(nested);
             }
         }
+    }
+
+    /// Whether a class is an element of UI Toolkit. The editor adds code to it.
+    fn is_interface_part(&self, definition: &TypeDef) -> bool {
+        ["UxmlElementAttribute", "UxmlObjectAttribute"].iter().any(|name| has_attribute(self.code, &definition.attributes, name))
+    }
+
+    fn has_generated_part(&self, definition: &TypeDef) -> bool {
+        self.is_interface_part(definition) || definition.nested.iter().any(|&nested| self.has_generated_part(self.code.get(nested)))
     }
 
     fn is_fixed_buffer(&self, definition: &TypeDef, nested: TypeId) -> bool {
@@ -1089,6 +1101,22 @@ mod tests {
         code.types = types;
         code.index_names();
         code
+    }
+
+    #[test]
+    fn elements_of_interfaces_are_partial() {
+        let mut code = Code::default();
+        let of = |name: &str| TypeDef { name: name.into(), flags: type_flags::PUBLIC, ..Default::default() };
+        let nested = |name: &str| TypeDef { declaring: Some(1), flags: type_flags::NESTED_PUBLIC, ..of(name) };
+        let attribute = Attribute { attribute_type: Type::Class(0), arguments: Vec::new(), named: Vec::new(), is_complete: true };
+        code.types.push(of("UxmlElementAttribute"));
+        code.types.push(TypeDef { attributes: vec![attribute], nested: vec![2, 3], ..of("Icon") });
+        code.types.extend([nested("UxmlSerializedData"), nested("Part")]);
+        code.assemblies = vec![Assembly { name: "Game".into(), types: 0..4, ..Default::default() }];
+        code.index_names();
+        let text = write_type(&code, &NameIndex::new(&code), None, 1);
+        assert!(text.contains("public partial class Icon\n") && text.contains("public class Part\n"), "{text}");
+        assert!(!text.contains("UxmlSerializedData"), "{text}");
     }
 
     #[test]

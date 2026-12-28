@@ -80,6 +80,10 @@ pub trait ScriptSources: Send + Sync {
     fn late_files(&self) -> Vec<(String, String)> {
         Vec::new()
     }
+    /// The names of all assemblies which the scripts can use
+    fn assemblies(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// A source file and the script which it is named after.
@@ -158,7 +162,8 @@ impl Project {
         builder.add_prefabs(&summaries);
         builder.add_assets(&summaries);
         let mut files = builder.files;
-        files.extend(settings::project_files(&game, &files));
+        let assemblies = scripts.as_ref().map(|s| s.assemblies()).unwrap_or_default();
+        files.extend(settings::project_files(&game, &files, &assemblies));
         let mut locations = HashMap::with_capacity(ids.len());
         for (index, file) in files.iter().enumerate() {
             let mut used = HashSet::new();

@@ -31,6 +31,8 @@ flowchart LR
     E -->|export| G[Folder]
 ```
 
+`ripper_code::repair::export_checked` writes the files with `ripper_core::export` and then compiles the scripts with an installed Unity editor, see [decompiler.md](decompiler.md#scripts-which-compile).
+
 `ripper_code::open` is the entry for all of this. It returns a `Project`, and the reason if the code of the game cannot be read.
 
 1. **`ripper_io::files`** lists the files of a folder or archive. Files are mapped into the memory instead of being read.

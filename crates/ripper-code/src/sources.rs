@@ -131,6 +131,10 @@ impl ScriptSources for Sources {
         self.files.clone()
     }
 
+    fn assemblies(&self) -> Vec<String> {
+        self.code.assemblies.iter().map(|a| a.name.clone()).collect()
+    }
+
     fn source(&self, file: &ScriptFile) -> Result<String> {
         let Some(&id) = self.types.get(&file.path) else { bail!("the type was not found") };
         Ok(self.write(id))
@@ -168,7 +172,9 @@ impl ScriptSources for Sources {
         if !hidden.is_empty() {
             let folder = format!("Scripts/{HELPER}/{HELPER}");
             result.push((format!("{folder}.cs"), HELPER_SOURCE.to_owned()));
-            result.push((format!("{folder}.asmdef"), format!("{{\n    \"name\": \"{HELPER}\"\n}}\n")));
+            // Otherwise Unity adds a reference to `UnityEngine.UI`, which can need the helper itself.
+            let text = format!("{{\n    \"name\": \"{HELPER}\",\n    \"noEngineReferences\": true\n}}\n");
+            result.push((format!("{folder}.asmdef"), text));
         }
         for &index in hidden.iter() {
             let assembly = &self.code.assemblies[index as usize];

@@ -69,7 +69,7 @@ They can print a lot, so give the name of a single type.
 The count of methods without gaps says nothing about whether the code is right. Use all of these:
 
 1. **Count.** `decompile <game>` before and after a change. The count of methods without gaps should not fall, and there must be no panic.
-2. **Compile.** Export the scripts and compile them with Roslyn against the assemblies of Unity. New kinds of errors show new mistakes.
+2. **Compile.** Export the scripts with `--check no` and compile them with Roslyn against the assemblies of Unity, each `.asmdef` on its own. New kinds of errors show new mistakes. `rustripper-cli export` prints how many errors the check found. Before a release, also open an exported project with `Unity.exe -batchmode -nographics -quit -projectPath <folder> -logFile <file>`: only this finds mistakes in `.asmdef` files and in the list of packages.
 3. **Compare.** Compare the numbers and texts in the scripts with those of another tool, or with the original source code if you have it. This finds wrong constants, which neither of the other checks does.
 4. **Read.** Look at some methods whose original you know, above all at conditions and loops.
 
