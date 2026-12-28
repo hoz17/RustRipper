@@ -33,7 +33,7 @@ fn assemblies() -> &'static HashMap<&'static str, Vec<Extension>> {
 }
 
 /// The first digit is the lowest one of each number.
-fn parse_guid(text: &str) -> Guid {
+pub fn parse_guid(text: &str) -> Guid {
     let digits: Vec<u32> = text.chars().filter_map(|c| c.to_digit(16)).collect();
     std::array::from_fn(|i| digits.iter().skip(i * 8).take(8).rev().fold(0, |all, digit| all << 4 | digit))
 }

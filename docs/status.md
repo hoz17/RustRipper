@@ -1,6 +1,6 @@
 # Status
 
-State of 2026-12-28, version 0.0.9. Change this file together with the code.
+State of 2026-12-28, version 0.0.10. Change this file together with the code.
 
 ## What works
 
@@ -23,7 +23,7 @@ State of 2026-12-28, version 0.0.9. Change this file together with the code.
 
 ## Measurements
 
-Measured with three games, so others can give other results. Trash Dash is the [Endless Runner Sample Game](https://github.com/Unity-Technologies/EndlessRunnerSampleGame) by Unity Technologies, built for Android. Its source is public, so everybody can check these figures.
+Measured with three games, so others can give other results. The figures of the two published games are from version 0.0.9. Trash Dash is the [Endless Runner Sample Game](https://github.com/Unity-Technologies/EndlessRunnerSampleGame) by Unity Technologies, built for Android. Its source is public, so everybody can check these figures.
 
 | | Mono, Unity 6000.3 | IL2CPP ARM64, Unity 6000.3 | Trash Dash, IL2CPP ARM64, Unity 6000.3 |
 |---|---|---|---|
@@ -60,6 +60,10 @@ All scripts of a project are compiled like in Unity 6000.3: with C# 9, the .NET 
 The errors which are left before the repair are nearly all in packages such as the Input System and the Universal Render Pipeline. In the code of each of the first two games itself, one method was changed, and none in the one of Trash Dash. The repair only makes the scripts compile: what became a comment does not run. Nothing is lost, because the comments have the code. Search for `Does not compile`.
 
 Without an installed editor, the errors of the third line are in the project.
+
+These figures are for restored code of all packages (`--packages game`). With original packages, which are used if possible, the project of Trash Dash has 72 instead of 1 693 C# files, and all scripts compile without a repair. Unity 6000.3 downloaded the packages and opened the project without compile errors, and no script was missing in its 177 prefabs, 3 scenes and 392 other assets.
+
+All 9 packages of this game were recognized, 6 of them with the right version, 1 with a later and 2 with an earlier one. In a published game, 23 packages were recognized. 17 of them had the right version and 5 a later one of the same main version. For the last one, the right version is not known. Its project opened without compile errors and without missing scripts in prefabs and scenes too. Only games which were made with Unity 6000.3 were tried.
 
 Versions before 0.0.7 only counted the errors of the scripts of the game itself, which were 23. The whole project of the IL2CPP game had 6 668 errors at that time, and the one of the Mono game 313.
 

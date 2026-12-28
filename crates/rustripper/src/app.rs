@@ -91,7 +91,9 @@ impl App {
         let (sender, receiver) = channel();
         let progress = Progress::default();
         let (options, threads) = (self.preferences.open.clone(), self.preferences.threads);
-        let (thread_paths, thread_options, thread_progress, ctx) = (paths.clone(), options.clone(), progress.clone(), ctx.clone());
+        // The editor is chosen for exporting, but its packages already matter here.
+        let thread_options = OpenOptions { editor: self.preferences.export.editor.clone(), ..options.clone() };
+        let (thread_paths, thread_progress, ctx) = (paths.clone(), progress.clone(), ctx.clone());
         std::thread::spawn(move || {
             let result = Preferences::with_threads(threads, || load(&thread_paths, &thread_options, &thread_progress));
             let _ = sender.send(result.map_err(|e| e.to_string()));

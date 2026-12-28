@@ -92,7 +92,8 @@ Compilers copy short methods into their callers. The result would use private fi
 - **Registers have bits, not values.** A constant in an integer register can be a `float`. It has to be converted by its bits (`constant_of`) at each place where it gets its type.
 - **Results must not depend on the order** in which threads work. Incomplete layouts of types must not be stored for others, for example.
 - **An exception handler which is not understood** makes a gap. It must never be left out silently.
-- **A wrong match in `inlined`** hides code. It is better to leave private members in the code than to accept a match which does not fit completely.
+- **A wrong match in `inlined`** hides code. It is better to leave private members in the code than to accept a match which does not fit completely. Conditions which the other code does not test must fit to the arguments of the call, and a call must replace something: once, calls which replaced nothing turned whole methods into endless loops.
+- **The size of an array** is only in the number of its items after these are joined. All items have to be there, also those which are zero and which the compiler left out.
 
 Known limits are in [status.md](status.md), the tools for finding errors in [development.md](development.md).
 
@@ -105,3 +106,11 @@ Two parts make sure that the scripts of a whole project compile.
 **After the export.** `repair` compiles `data/repair.cs` with the compiler of an installed editor and runs it with the .NET of the editor. This program compiles all assemblies of the project like Unity does, and changes the smallest part around each error: a value is added, a statement becomes a comment, or at last the body of a method. It repeats this up to 14 times, because a change can cause other errors. It only gets the scripts of the export and does not change others.
 
 Code can compile and still call the wrong method. C# prefers methods of the class itself to those of its parents, methods without type parameters to those with them, and all of these to extension methods. `rules::use_owner` and `Writer::has_own_method` compare the call with what C# would choose. A script which looks for methods that only call themselves is a quick test for this.
+
+## Packages
+
+`packages` compares the assemblies of a game with the packages in the folder of an installed editor. If a package has all types of the game, its code is not written. The project refers to the package instead, and assets to the GUIDs in its `.meta` files. An assembly must not be in the project and in a package, so a package is only used together with everything that it needs.
+
+`registry` does the same for packages which Unity downloads. `data/packages.json.gz` has the names of their types, members and parameters, each with the versions which have it, and the GUIDs of their scripts. `tools/index_packages.py` writes this file from the registries. A name of the game which no version has means that the package was changed, apart from names which compilers add. Among the versions, the one with the fewest missing names is chosen, then the one with the fewest names which the game does not have, and then the last correction of that version. Packages with much native code cannot be compared, so their assemblies are in the list `DOWNLOADED`.
+
+The check of the scripts cannot compile these packages, because not all of them are on the computer. It gets the declarations of their types from the game instead.

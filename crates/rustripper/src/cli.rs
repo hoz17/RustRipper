@@ -22,6 +22,8 @@ Options for opening games:
     --scripts full|declarations|none   How much of the scripts is created
     --folders original|types           Where assets of bundles are placed
     --unity <version>                  The version for files which do not contain it
+    --packages original|installed|game Whether the project uses original packages, which Unity downloads from its registry
+                                       and OpenUPM, only those of an installed editor, or restored code
 Options for exporting:
     --images png|tga|bmp|jpg           The format of textures
     --sounds original|wav              The format of sounds
@@ -34,7 +36,7 @@ Options for exporting:
     --editor <folder>                  The Unity editor, if Unity Hub does not know it
 The first of the choices is used if an option is missing, but there are no additional images and models then.";
 
-const OPTIONS: [&str; 15] = [
+const OPTIONS: [&str; 16] = [
     "output",
     "only",
     "file",
@@ -42,6 +44,7 @@ const OPTIONS: [&str; 15] = [
     "scripts",
     "folders",
     "unity",
+    "packages",
     "images",
     "sounds",
     "shaders",
@@ -104,7 +107,13 @@ impl Arguments {
 
     fn open_options(&self) -> Result<OpenOptions, String> {
         let version = self.option("unity").map(str::parse).transpose().map_err(|e: ripper_core::io::Error| e.to_string())?;
-        Ok(OpenOptions { scripts: self.choice("scripts")?, folders: self.choice("folders")?, version })
+        Ok(OpenOptions {
+            scripts: self.choice("scripts")?,
+            folders: self.choice("folders")?,
+            version,
+            packages: self.choice("packages")?,
+            editor: self.option("editor").map(PathBuf::from),
+        })
     }
 
     fn export_options(&self) -> Result<ExportOptions, String> {

@@ -310,6 +310,10 @@ pub fn evaluate_with(value: &Expr, lookup: &dyn Fn(&Expr) -> Option<i64>) -> Opt
                 BinaryOp::LessOrEqual => (a <= b).into(),
                 BinaryOp::Greater => (a > b).into(),
                 BinaryOp::GreaterOrEqual => (a >= b).into(),
+                // Native code only returns the lowest bit of a `bool`: `return (result & 1) != 0;`
+                BinaryOp::And => a & b,
+                BinaryOp::Or => a | b,
+                BinaryOp::Xor => a ^ b,
                 BinaryOp::AndAlso | BinaryOp::OrElse => b,
                 _ => return None,
             })
@@ -410,6 +414,25 @@ fn join_chains(graph: &mut Graph) {
     }
 }
 
+/// The variables whose values are known at the start of a node because of the test in front of it
+fn tested_values(graph: &Graph) -> HashMap<NodeId, (VarId, i64)> {
+    let mut before = vec![0u32; graph.nodes.len()];
+    before[0] = 1;
+    graph.nodes.iter().for_each(|n| n.end.targets().into_iter().for_each(|t| before[t] += 1));
+    let mut result = HashMap::new();
+    for node in &graph.nodes {
+        if let End::Branch(Expr::Binary(op @ (BinaryOp::Equal | BinaryOp::NotEqual), a, b), yes, no) = &node.end
+            && let (Expr::Variable(variable), Some(number)) = (&**a, b.as_int())
+        {
+            let place = if *op == BinaryOp::Equal { *yes } else { *no };
+            if before[place] == 1 {
+                result.insert(place, (*variable, number));
+            }
+        }
+    }
+    result
+}
+
 /// Gives each branch its own `return true;` or `return false;` again, which compilers join at the end:
 /// `result = 1; goto end; … end: return result != 0;`
 fn separate_results(graph: &mut Graph) {
@@ -417,6 +440,8 @@ fn separate_results(graph: &mut Graph) {
     let is_state = |s: &Stmt| matches!(s, Stmt::Expr(Expr::Assign(None, target, _)) if state_field(target));
     let is_simple = |s: &Stmt| is_state(s) || variable_assignment(s).is_some_and(|(_, value)| super::stack::is_pure(value));
     let is_open = |value: &Expr| evaluate_with(value, &|_| None).is_none();
+    // `if (count == 0) return count != 0;` is `return false;`, with the register that was already zero.
+    let tested = tested_values(graph);
     // Each round goes back by one jump.
     for _ in 0..MAX_JUMPS {
         // The new state can be joined too.
@@ -428,7 +453,7 @@ fn separate_results(graph: &mut Graph) {
         let ends: HashMap<NodeId, Node> =
             graph.nodes.iter().enumerate().filter(|(_, n)| is_joined(n)).map(|(i, n)| (i, n.clone())).collect();
         let mut has_changed = false;
-        for node in &mut graph.nodes {
+        for (index, node) in graph.nodes.iter_mut().enumerate() {
             if let End::Jump(next) = node.end
                 && let Some(end) = ends.get(&next)
             {
@@ -437,7 +462,7 @@ fn separate_results(graph: &mut Graph) {
                 has_changed = true;
             }
             let End::Return(Some(value)) = &mut node.end else { continue };
-            let mut known: HashMap<VarId, i64> = HashMap::new();
+            let mut known: HashMap<VarId, i64> = tested.get(&index).copied().into_iter().collect();
             let number_of = |value: &Expr, known: &HashMap<VarId, i64>| {
                 evaluate_with(value, &|part| if let Expr::Variable(v) = part { known.get(v).copied() } else { None })
             };
@@ -1216,7 +1241,7 @@ mod tests {
                 node(vec![(state(), variable(1)), (variable(2), Expr::int(1))], End::Jump(6)),
                 node(vec![(state(), Expr::int(-1))], End::Return(Some(is(BinaryOp::Equal, variable(0), 0)))),
                 node(vec![(variable(2), Expr::int(0))], End::Jump(6)),
-                node(Vec::new(), End::Return(Some(is(BinaryOp::NotEqual, variable(2), 0)))),
+                node(Vec::new(), End::Return(Some(is(BinaryOp::NotEqual, is(BinaryOp::And, variable(2), 1), 0)))),
             ],
             scopes: vec![0],
             notes: Vec::new(),
@@ -1228,5 +1253,28 @@ mod tests {
         };
         assert_eq!((result(1), result(4), result(5)), (Some(1), Some(0), Some(0)));
         assert_eq!(graph.nodes[1].statements.iter().rev().find_map(state_change), Some(7));
+    }
+
+    #[test]
+    fn tested_variables_can_be_results() {
+        let variable = Expr::Variable;
+        let count = || Expr::Constant(Constant::I32(3));
+        // `count` is in the variable 0. The register with it is also the result if it is zero.
+        let mut graph = Graph {
+            nodes: vec![
+                node(vec![(variable(0), field("count"))], End::Branch(is(BinaryOp::NotEqual, variable(0), 0), 1, 2)),
+                node(vec![(field("<>2__current"), count()), (variable(0), Expr::int(1))], End::Jump(3)),
+                node(vec![(field("isShowing"), Expr::int(0))], End::Jump(3)),
+                node(Vec::new(), End::Return(Some(is(BinaryOp::NotEqual, variable(0), 0)))),
+            ],
+            scopes: vec![0],
+            notes: Vec::new(),
+        };
+        separate_results(&mut graph);
+        let result = |node: usize| match &graph.nodes[node].end {
+            End::Return(Some(value)) => value.as_int(),
+            _ => None,
+        };
+        assert_eq!((result(1), result(2)), (Some(1), Some(0)));
     }
 }

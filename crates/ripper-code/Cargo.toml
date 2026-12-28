@@ -6,6 +6,8 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
 rayon.workspace = true
 ripper-core.workspace = true
 ripper-io.workspace = true
+serde_json.workspace = true

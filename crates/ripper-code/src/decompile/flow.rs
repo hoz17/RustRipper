@@ -8,6 +8,9 @@ use super::types::{Context, is_bool, lowest_bit, negate};
 use crate::ast::*;
 use crate::model::*;
 
+/// How many items without a value a list of items can have in addition to as many as there are with one
+const MAX_EMPTY_ITEMS: usize = 8;
+
 /// How often variables are changed and read
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Usage {
@@ -528,8 +531,45 @@ impl Simplifier<'_, '_> {
                 break;
             }
         }
+        self.separate_items();
         // Dead nodes
         self.graph.count_edges();
+    }
+
+    /// Sets the items of a new array one by one if code which comes later does that with the rest of them.
+    fn separate_items(&mut self) {
+        let mut later: HashMap<VarId, usize> = HashMap::new();
+        for statement in self.graph.nodes.iter().flat_map(|n| &n.statements) {
+            if let Stmt::Expr(Expr::Assign(None, target, _)) = statement
+                && let Expr::Element(array, place) = &**target
+                && let (Expr::Variable(variable), [place]) = (&**array, place.as_slice())
+                && let Some(place) = place.as_int().and_then(|p| usize::try_from(p).ok())
+            {
+                later.entry(*variable).and_modify(|first| *first = place.min(*first)).or_insert(place);
+            }
+        }
+        if later.is_empty() {
+            return;
+        }
+        for node in &mut self.graph.nodes {
+            for index in (0..node.statements.len()).rev() {
+                let Some((variable, Expr::NewArray(element, sizes, Some(items)))) = variable_assignment(&node.statements[index]) else {
+                    continue;
+                };
+                let empty = empty_item(self.context, element);
+                let is_open = |first: &usize| *first < items.len() && items[*first..].iter().all(|i| *i == empty);
+                if !later.get(&variable).is_some_and(is_open) {
+                    continue;
+                }
+                let array = assignment(Expr::Variable(variable), Expr::NewArray(element.clone(), sizes.clone(), None));
+                let known = items.iter().enumerate().filter(|(_, item)| **item != empty);
+                let set = |(place, item): (usize, &Expr)| {
+                    assignment(Expr::Element(Box::new(Expr::Variable(variable)), vec![Expr::int(place as i32)]), item.clone())
+                };
+                let separate: Vec<Stmt> = std::iter::once(array).chain(known.map(set)).collect();
+                node.statements.splice(index..=index, separate);
+            }
+        }
     }
 
     fn is_temporary(&self, variable: VarId) -> bool {
@@ -884,16 +924,18 @@ impl Simplifier<'_, '_> {
                 let Expr::Element(array, place) = &**target else { return false };
                 let ([size], [place]) = (sizes.as_slice(), place.as_slice()) else { return false };
                 let (Some(size), Some(place)) = (size.as_int(), place.as_int()) else { return false };
-                let done = items.as_ref().map_or(0, Vec::len) as i64;
-                if !is_object(array) || uses_variable(new, variable) || place < done || place >= size || size > 100_000 {
+                if !is_object(array) || uses_variable(new, variable) {
                     return false;
                 }
-                // Values which are zero are left out by the compiler.
-                let mut items = items.clone().unwrap_or_default();
-                let empty = self.context.coerce(Expr::NULL, element);
-                let empty = if empty == Expr::NULL { empty } else { self.context.coerce(Expr::int(0), element) };
-                items.resize(place as usize, empty);
-                items.push((**new).clone());
+                let sets_item = |s: &&Stmt| {
+                    matches!(s, Stmt::Expr(Expr::Assign(None, target, _))
+                        if matches!(&**target, Expr::Element(array, place) if is_object(array) && matches!(&place[..], [p] if p.as_int().is_some())))
+                };
+                let following = statements[index + 1..].iter().filter(sets_item).count();
+                let empty = empty_item(self.context, element);
+                let Some(items) = with_item(items.as_deref().unwrap_or_default(), size, place, new, &empty, following) else {
+                    return false;
+                };
                 let array = Expr::NewArray(element.clone(), sizes.clone(), Some(items));
                 statements[index] = assignment(Expr::Variable(variable), array);
                 statements.remove(index + 1);
@@ -1165,6 +1207,30 @@ pub fn compound(context: &Context, statement: &Stmt) -> Option<Expr> {
     Some(Expr::Assign(Some(*op), target.clone(), b.clone()))
 }
 
+/// What the items of a new array are
+fn empty_item(context: &Context, element: &Type) -> Expr {
+    let empty = context.coerce(Expr::NULL, element);
+    if empty == Expr::NULL { empty } else { context.coerce(Expr::int(0), element) }
+}
+
+/// The items of a new array after one more is set, if they are still calculated in the same order. There is always one for each place,
+/// because the number of items is the only thing which tells the size of the array.
+fn with_item(items: &[Expr], size: i64, place: i64, value: &Expr, empty: &Expr, following: usize) -> Option<Vec<Expr>> {
+    let (size, place) = (usize::try_from(size).ok()?, usize::try_from(place).ok()?);
+    if place >= size || items.iter().skip(place).any(|i| i != empty) {
+        return None;
+    }
+    // Compilers leave values out which are zero. An array which is mostly empty was not made with a list of its items.
+    let known = items.iter().filter(|i| *i != empty).count() + following;
+    if size > 2 * known + MAX_EMPTY_ITEMS {
+        return None;
+    }
+    let mut items = items.to_vec();
+    items.resize(size, empty.clone());
+    items[place] = value.clone();
+    Some(items)
+}
+
 /// Shorter forms of expressions
 fn sugar(context: &Context, value: &mut Expr) {
     match value {
@@ -1258,4 +1324,25 @@ pub fn null_conditional(object: &Expr, value: &Expr) -> Option<Expr> {
     let mut count = 0;
     result.visit(&mut |part| count += u32::from(part == object));
     (count == 0).then_some(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arrays_keep_their_size() {
+        let empty = Expr::int(0);
+        let add = |items: &[Expr], size: i64, place: i64, following: usize| with_item(items, size, place, &Expr::int(7), &empty, following);
+        // The last item is set later.
+        let first = add(&[], 3, 0, 1).unwrap();
+        assert_eq!(first, [Expr::int(7), Expr::int(0), Expr::int(0)]);
+        assert_eq!(add(&first, 3, 1, 1).unwrap(), [Expr::int(7), Expr::int(7), Expr::int(0)]);
+        // Another order or a place which does not exist
+        assert_eq!(add(&add(&[], 3, 1, 1).unwrap(), 3, 0, 1), None);
+        assert_eq!(add(&[], 3, 3, 1), None);
+        assert_eq!(add(&[], 3, -1, 1), None);
+        // `sums = new int[1000]; sums[0] = 7;`
+        assert_eq!(add(&[], 1000, 0, 1), None);
+    }
 }

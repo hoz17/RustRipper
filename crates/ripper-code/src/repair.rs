@@ -14,7 +14,7 @@ use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::Duration;
 
 use ripper_core::Progress;
-use ripper_core::export::{Report, export};
+use ripper_core::export::{Report, export, write};
 use ripper_core::options::ExportOptions;
 use ripper_core::project::Project;
 use ripper_io::{Error, Result, UnityVersion};
@@ -71,7 +71,7 @@ pub fn export_checked(
     let Some(editor) = find_editor(project.game.version, options.editor.as_deref()) else {
         return Ok((report, Check::NoEditor));
     };
-    let check = repair(&editor, folder, &report.scripts, progress);
+    let check = repair(&editor, folder, &report.scripts, &project.package_files(), progress);
     progress.check()?;
     Ok((report, check.map_or_else(|e| Check::Failed(e.to_string()), Check::Done)))
 }
@@ -100,6 +100,12 @@ impl Editor {
         let names = folder.ancestors().filter_map(|f| f.file_name()?.to_str());
         let version = names.filter(|name| name.starts_with(|c: char| c.is_ascii_digit())).find_map(|name| name.parse().ok())?;
         Some(Self { version, data })
+    }
+
+    /// The folder with the packages which come with the editor
+    pub fn packages(&self) -> Option<PathBuf> {
+        let places = ["Resources/PackageManager/BuiltInPackages", "../PackageManager/BuiltInPackages"];
+        places.iter().map(|place| self.data.join(place)).find(|folder| folder.is_dir())
     }
 }
 
@@ -252,13 +258,19 @@ fn build(editor: &Editor, folder: &Path) -> Result<PathBuf> {
     Ok(program)
 }
 
-/// Compiles the scripts of an export and changes those with errors. `scripts` are their paths in the folder.
-fn repair(editor: &Editor, folder: &Path, scripts: &[String], progress: &Progress) -> Result<Outcome> {
+/// Compiles the scripts of an export and changes those with errors. `scripts` are their paths in the folder, and `packages`
+/// the declarations of code which is not in the project, but which the scripts use.
+fn repair(editor: &Editor, folder: &Path, scripts: &[String], packages: &[(String, String)], progress: &Progress) -> Result<Outcome> {
     progress.start("Preparing the C# compiler", 0);
     let temporary = Temporary::new()?;
     let program = build(editor, &temporary.0)?;
     let list = temporary.0.join("scripts.txt");
     fs::write(&list, scripts.join("\n"))?;
+    let declarations = temporary.0.join("packages");
+    fs::create_dir(&declarations)?;
+    for (path, text) in packages {
+        write(&declarations, path, text.as_bytes())?;
+    }
     let mut child = command(&dotnet(&editor.data))
         .arg("exec")
         .arg(program)
@@ -267,6 +279,7 @@ fn repair(editor: &Editor, folder: &Path, scripts: &[String], progress: &Progres
         .arg(rayon::current_num_threads().min(MAX_THREADS).to_string())
         .arg(list)
         .arg(format!("{}.{}", editor.version.major, editor.version.minor))
+        .arg(declarations)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
@@ -407,7 +420,7 @@ mod tests {
         let scripts =
             ["Assets/Scripts/Game/Bad.cs", "Assets/Scripts/Lib/Good.cs", "Assets/Scripts/Lib/IPart.cs", "Assets/Scripts/Lib/Part.cs"]
                 .map(str::to_owned);
-        let outcome = repair(&editor, &folder.0, &scripts, &Progress::default()).unwrap();
+        let outcome = repair(&editor, &folder.0, &scripts, &[], &Progress::default()).unwrap();
         assert!(outcome.found >= 6 && outcome.statements >= 5, "{outcome:?}");
         assert_eq!((outcome.methods, &outcome.left), (0, &Vec::new()), "{}{}", read("Game/Bad.cs"), read("Lib/Part.cs"));
         let text = read("Game/Bad.cs");
@@ -425,7 +438,7 @@ mod tests {
         assert_eq!(read("Game/Users.cs"), users);
         assert!(!read("Lib/Good.cs").contains("Does not compile"));
         // Nothing is left to do.
-        let outcome = repair(&editor, &folder.0, &scripts, &Progress::default()).unwrap();
+        let outcome = repair(&editor, &folder.0, &scripts, &[], &Progress::default()).unwrap();
         assert_eq!((outcome.found, outcome.statements, outcome.left.len()), (0, 0, 0));
     }
 }

@@ -344,8 +344,11 @@ fn fill_texture_importer(class_id: i32, texture: &Value, importer: &mut Value) {
     }
 }
 
+/// The names and versions of packages, and the names of those which are on OpenUPM
+type Packages<'a> = (&'a [(String, String)], &'a [String]);
+
 /// Files which do not come from assets of the game.
-pub fn project_files(game: &Game, files: &[ProjectFile], assemblies: &[String]) -> Vec<ProjectFile> {
+pub fn project_files(game: &Game, files: &[ProjectFile], assemblies: &[String], packages: Packages) -> Vec<ProjectFile> {
     let create = |path: &str, content: String| ProjectFile {
         path: path.to_owned(),
         kind: FileKind::Project,
@@ -357,7 +360,7 @@ pub fn project_files(game: &Game, files: &[ProjectFile], assemblies: &[String]) 
     };
     let mut result = vec![create("ProjectSettings/ProjectVersion.txt", format!("m_EditorVersion: {}\n", game.version))];
     if game.version >= UnityVersion::first(2017, 2) {
-        result.push(create("Packages/manifest.json", package_manifest(game.version, assemblies)));
+        result.push(create("Packages/manifest.json", package_manifest(game.version, assemblies, packages)));
     }
     if let Some(text) = editor_build_settings(game, files) {
         result.push(create("ProjectSettings/EditorBuildSettings.asset", text));
@@ -419,10 +422,10 @@ fn editor_settings(game: &Game) -> Option<String> {
     Some(write_editor_asset(159, "EditorSettings", &value))
 }
 
-/// The modules of the engine. Other packages are part of the exported scripts.
+/// The modules of the engine, and the packages which the project uses. The code of others is a part of the exported scripts.
 ///
 /// Unity does not open a project with modules which it does not have. The newer ones are only there if the game has them.
-fn package_manifest(version: UnityVersion, assemblies: &[String]) -> String {
+fn package_manifest(version: UnityVersion, assemblies: &[String], (packages, openupm): Packages) -> String {
     let mut modules = vec![
         "ai",
         "androidjni",
@@ -465,8 +468,19 @@ fn package_manifest(version: UnityVersion, assemblies: &[String]) -> String {
         modules.extend(new.iter().filter(|m| is_used(m)));
         modules.sort_unstable();
     }
-    let list: Vec<String> = modules.iter().map(|m| format!("    \"com.unity.modules.{m}\": \"1.0.0\"")).collect();
-    format!("{{\n  \"dependencies\": {{\n{}\n  }}\n}}\n", list.join(",\n"))
+    let packages = packages.iter().map(|(name, version)| format!("    \"{name}\": \"{version}\""));
+    let list: Vec<String> = packages.chain(modules.iter().map(|m| format!("    \"com.unity.modules.{m}\": \"1.0.0\""))).collect();
+    // Unity only asks another registry for the packages which are named here.
+    let scopes: Vec<String> = openupm.iter().map(|name| format!("        \"{name}\"")).collect();
+    let registries = if scopes.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "  \"scopedRegistries\": [\n    {{\n      \"name\": \"OpenUPM\",\n      \"url\": \"https://package.openupm.com\",\n      \"scopes\": [\n{}\n      ]\n    }}\n  ],\n",
+            scopes.join(",\n")
+        )
+    };
+    format!("{{\n{registries}  \"dependencies\": {{\n{}\n  }}\n}}\n", list.join(",\n"))
 }
 
 #[cfg(test)]
@@ -476,9 +490,21 @@ mod tests {
     #[test]
     fn new_modules_are_only_used_with_their_versions() {
         let assemblies = ["UnityEngine.AdaptivePerformanceModule".to_owned(), "UnityEngine.CoreModule".to_owned()];
-        let has = |version: &str, module: &str| package_manifest(version.parse().unwrap(), &assemblies).contains(module);
+        let has = |version: &str, module: &str| package_manifest(version.parse().unwrap(), &assemblies, (&[], &[])).contains(module);
         assert!(has("6000.3.16f1", "com.unity.modules.adaptiveperformance") && has("6000.3.16f1", "com.unity.modules.xr"));
         assert!(!has("6000.3.16f1", "nvidia") && !has("6000.3.16f1", "core"));
         assert!(!has("2022.3.1f1", "adaptiveperformance"));
+    }
+
+    #[test]
+    fn packages_of_openupm_need_its_registry() {
+        let packages = [("com.cysharp.unitask".to_owned(), "2.5.10".to_owned()), ("com.unity.timeline".to_owned(), "1.8.9".to_owned())];
+        let manifest = |openupm: &[String]| package_manifest("6000.0.1f1".parse().unwrap(), &[], (&packages, openupm));
+        let text = manifest(&["com.cysharp.unitask".to_owned()]);
+        let registry = text.find("https://package.openupm.com").unwrap();
+        assert!(registry < text.find("\"dependencies\"").unwrap());
+        assert_eq!(text.matches("\"com.cysharp.unitask\"").count(), 2);
+        assert!(text.contains("\"com.unity.timeline\": \"1.8.9\""));
+        assert!(!manifest(&[]).contains("scopedRegistries"));
     }
 }

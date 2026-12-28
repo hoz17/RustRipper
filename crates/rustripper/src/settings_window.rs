@@ -4,7 +4,7 @@ use eframe::egui::{
     self, Align, Button, ComboBox, CursorIcon, Id, Layout, Modal, Response, RichText, ScrollArea, Sense, Slider, TextEdit, Ui, vec2,
 };
 use ripper_core::io::UnityVersion;
-use ripper_core::options::{AudioFormat, Choice, Folders, ImageFormat, OpenOptions, ScriptDetail, ShaderVariants};
+use ripper_core::options::{AudioFormat, Choice, Folders, ImageFormat, OpenOptions, PackageSource, ScriptDetail, ShaderVariants};
 use ripper_core::project::FileKind;
 
 use crate::export_window::{choose_folder, kind_name, open_folder};
@@ -184,6 +184,19 @@ impl SettingsWindow {
                 ScriptDetail::Full => words.pick("With code", "Có code"),
                 ScriptDetail::Declarations => words.pick("Declarations only", "Chỉ khai báo"),
                 ScriptDetail::None => words.pick("No scripts", "Không có script"),
+            },
+        );
+        rows.choice(
+            ["Unity packages", "Package của Unity"],
+            [
+                "Original packages are used instead of restored code if they fit. Unity downloads them when it opens the project.",
+                "Dùng package gốc thay cho code được rã nếu khớp với game. Unity sẽ tải chúng khi mở project.",
+            ],
+            &mut open.packages,
+            |packages, words| match packages {
+                PackageSource::Original => words.pick("Original", "Bản gốc"),
+                PackageSource::Installed => words.pick("Only those of the editor", "Chỉ bản có sẵn trong Editor"),
+                PackageSource::Game => words.pick("From the game", "Lấy từ game"),
             },
         );
         rows.choice(

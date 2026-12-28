@@ -8,6 +8,7 @@ use std::sync::Arc;
 use super::Decompiler;
 use super::access::{is_accessible, is_type_accessible};
 use super::flow::{assignment, variable_assignment};
+use super::machines::evaluate_with;
 use super::stack::{End, Graph, HandlerKind, Node, NodeId, call_value};
 use super::types::{Context, negate};
 use crate::arm64::cleanup::{is_removable, join_ends, remove_unused};
@@ -379,6 +380,8 @@ struct Match {
     exits: Vec<(Option<Expr>, Position)>,
     /// Variables whose values are calculated between the statements
     skipped: Vec<VarId>,
+    /// Conditions which the other code does not test, and the results which they must have had
+    assumed: Vec<(Expr, bool)>,
 }
 
 struct Matcher<'a, 'c> {
@@ -712,11 +715,26 @@ impl Matcher<'_, '_> {
                     }
                     *known = before.clone();
                 }
+                // The code which is there tells the value of an argument: `if (updateIndex) { … }`
+                if let Some((index, is_opposite)) = self.open_flag(known, condition) {
+                    let ways = [(*a, !is_opposite), (*b, is_opposite)].map(|(next, value)| {
+                        let mut way = before.clone();
+                        way.parameters[index] = Some(Expr::Constant(Constant::Bool(value)));
+                        self.walk(&mut way, (next, 0), other).then_some(way)
+                    });
+                    // The call replaces as much code as possible.
+                    let best = ways.into_iter().flatten().max_by_key(|way| way.seen.len());
+                    return best.is_some_and(|way| {
+                        *known = way;
+                        true
+                    });
+                }
                 // The condition was already known.
                 if !self.translate(known, condition, true).is_some_and(|c| is_constant(&resolve(&c, self.values))) {
                     return false;
                 }
-                for next in [*b, *a] {
+                for (next, result) in [(*b, false), (*a, true)] {
+                    known.assumed.push((condition.clone(), result));
                     if self.walk(known, (next, 0), other) {
                         return true;
                     }
@@ -745,6 +763,18 @@ impl Matcher<'_, '_> {
             (End::EndFinally, End::EndFinally) => is_end,
             _ => false,
         }
+    }
+
+    /// The parameter which is a condition itself, if nothing is known about it yet, and whether the condition is the opposite of it
+    fn open_flag(&self, known: &Match, condition: &Expr) -> Option<(usize, bool)> {
+        let (value, is_opposite) = match condition {
+            Expr::Unary(UnaryOp::Not, inner) => (&**inner, true),
+            value => (value, false),
+        };
+        let Expr::Variable(variable) = resolve(value, &self.body.values) else { return None };
+        let index = self.parameter(variable)?;
+        let is_open = known.parameters[index].is_none() && self.body.parameter_types[index] == Type::Primitive(Primitive::Bool);
+        is_open.then_some((index, is_opposite))
     }
 
     /// An expression of the method with the variables of the other code
@@ -894,7 +924,38 @@ impl Matcher<'_, '_> {
         Some(place)
     }
 
+    /// Whether the conditions which are not tested have the results that were assumed. All arguments which can be found are known now.
+    fn is_possible(&self, known: &Match) -> bool {
+        known.assumed.iter().all(|(condition, result)| {
+            let Some(value) = self.translate(known, condition, true) else { return false };
+            let mut value = resolve(&value, self.values);
+            value.transform(&mut |part| {
+                let is_empty = match part {
+                    Expr::Constant(Constant::Null) => true,
+                    Expr::Default(of) => {
+                        matches!(of, Type::Primitive(_))
+                            || !self.context.code.is_value_type(of) && !matches!(of, Type::TypeParameter(_) | Type::MethodParameter(_))
+                    }
+                    // `default(CancellationToken).CanBeCanceled`
+                    Expr::Property(Some(target), ..) => matches!(**target, Expr::Default(_)),
+                    _ => false,
+                };
+                if is_empty {
+                    *part = Expr::int(0);
+                }
+            });
+            match evaluate_with(&value, &|_| None) {
+                Some(value) => (value != 0) == *result,
+                // A result which is not known must not decide about an argument that is not known either.
+                None => self.translate(known, condition, false).is_some(),
+            }
+        })
+    }
+
     fn change(&self, known: &Match, bodies: &Bodies) -> Option<Change> {
+        if !self.is_possible(known) {
+            return None;
+        }
         let call = self.call(known, bodies)?;
         let is_void = self.body.method.result == Type::VOID;
         let (first, _) = known.exits.first()?;
@@ -1061,6 +1122,10 @@ fn apply(
     let before = missing(graph, count, &|_| false);
     let mut result = graph.clone();
     let Change { call, result: outcome, exit, skipped } = change;
+    // A call which replaces nothing was not there. The code would also go on in front of it again.
+    if exit == start {
+        return None;
+    }
     // The end of the removed code can also be the end of a `try` statement.
     if !graph.is_within(graph.nodes[start.0].scope, graph.nodes[exit.0].scope) || (exit.0 == start.0 && exit.1 < start.1) {
         return None;

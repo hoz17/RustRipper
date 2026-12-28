@@ -42,6 +42,7 @@ The pictures show *Trash Dash*, the [Endless Runner Sample Game](https://github.
 | Scripts, IL2CPP on ARM64 | ✅ | ✅ | C# from the machine code. Parts which cannot be read become comments |
 | Scripts, IL2CPP on other processors | 🟡 | 🟡 | Only declarations |
 | Scripts which compile in Unity | – | ✅ | An installed editor checks them after the export. Statements with errors become comments. Many errors stay if the names of a game are hidden |
+| Original packages | – | ✅ | URP, uGUI, Addressables, UniTask and about 170 others from Unity and OpenUPM are used instead of restored code. The version can differ a little |
 | Textures, sprites | ✅ | ✅ | PNG, TGA, BMP or JPEG |
 | Sounds | ✅ | ✅ | The original format or WAV |
 | Videos | 🟡 | ✅ | Played only on Windows |
@@ -71,7 +72,8 @@ Everybody can check the first column, because the source of this game is public.
 | Methods with code | 69 226 | 130 939 | 220 229 |
 | Read without gaps | 62 809 (90.7 %) | 117 776 (89.9 %) | 220 224 (99.99 %) |
 | The same for the code of the game itself | 591 of 600 (98.5 %) | 7 371 of 7 444 (99.0 %) | all |
-| Compile errors of all scripts before the repair | 156 | 155 | 105 |
+| Compile errors of all scripts before the repair, with restored packages | 156 | 155 | 105 |
+| The same with original packages | 0 | | |
 | Statements and methods which became comments | 106 and 8 | 120 and 30 | 61 and 43 |
 | … of them in the code of the game itself | 0 | 1 | 1 |
 | **Compile errors in Unity 6 after the repair** | **0** | **0** | **0** |

@@ -87,7 +87,8 @@ fn write_late_scripts(project: &Project, files: &[usize], folder: &Path, report:
     }
 }
 
-fn write(folder: &Path, path: &str, data: &[u8]) -> Result<()> {
+/// Writes a file below a folder. The path comes from the game.
+pub fn write(folder: &Path, path: &str, data: &[u8]) -> Result<()> {
     let path = target_path(folder, path).ok_or_else(|| Error::new("the path leads out of the folder"))?;
     let result = path.parent().map_or(Ok(()), fs::create_dir_all).and_then(|()| fs::write(&path, data));
     result.map_err(|e| Error::new(e.to_string()))

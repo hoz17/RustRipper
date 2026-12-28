@@ -1,9 +1,10 @@
 //! Finds the code of a game and reads it.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 
-use ripper_core::options::{OpenOptions, ScriptDetail};
+use ripper_core::options::{OpenOptions, PackageSource, ScriptDetail};
 use ripper_core::project::{Project, ScriptSources};
 use ripper_core::{Game, Progress};
 use ripper_io::{Error, Result, bail};
@@ -16,6 +17,8 @@ use crate::il::DotNetCode;
 use crate::il2cpp::Il2Cpp;
 use crate::metadata::Metadata;
 use crate::model::Code;
+use crate::packages::Packages;
+use crate::repair::find_editor;
 use crate::script_types::ScriptTypeFinder;
 use crate::source::BodySource;
 use crate::sources::Sources;
@@ -48,12 +51,16 @@ pub fn open<P: AsRef<Path>>(paths: &[P], options: &OpenOptions, progress: &Progr
     progress.check()?;
     let mut scripts: Option<Arc<dyn ScriptSources>> = None;
     let code_error = match source {
-        Ok(source) => {
+        Ok(mut source) => {
+            let uses_packages = options.scripts != ScriptDetail::None && options.packages != PackageSource::Game;
+            let has_downloads = options.packages == PackageSource::Original;
+            let packages =
+                if uses_packages { source.find_packages(&game, options.editor.as_deref(), has_downloads) } else { Packages::default() };
             source.connect(&mut game);
             if options.scripts != ScriptDetail::None {
                 let code = source.code.clone();
                 let bodies = if options.scripts == ScriptDetail::Full { source.into_bodies() } else { None };
-                scripts = Some(Arc::new(Sources::new(code, bodies, game.version)));
+                scripts = Some(Arc::new(Sources::new(code, bodies, game.version, packages)));
             }
             None
         }
@@ -82,6 +89,27 @@ impl GameSource {
         }
         let mut dotnet = DotNet::read(&game.code.assemblies);
         Ok(Self { code: Arc::new(dotnet.to_code()), origin: Origin::DotNet(dotnet) })
+    }
+
+    /// Finds the packages of an installed editor which can replace a part of the code. The editor must have the same version
+    /// except for the last number, because the packages are different otherwise.
+    pub fn find_packages(&mut self, game: &Game, editor: Option<&Path>, has_downloads: bool) -> Packages {
+        let version = game.version;
+        let editor = find_editor(version, editor).filter(|e| (e.version.major, e.version.minor) == (version.major, version.minor));
+        // The code cannot be changed any more after something else uses it.
+        let Some(code) = Arc::get_mut(&mut self.code) else { return Packages::default() };
+        let folder = editor.and_then(|e| e.packages());
+        let scripts: BTreeSet<_> = game
+            .assets()
+            .filter_map(|id| game.script_name(id))
+            .map(|name| (name.assembly.clone(), name.namespace.clone(), name.class.clone()))
+            .collect();
+        let result = Packages::find(folder.as_deref(), has_downloads.then_some(version), code, &scripts.into_iter().collect::<Vec<_>>());
+        // The code of the project can only use the public members of these assemblies.
+        for assembly in &mut code.assemblies {
+            assembly.is_engine |= result.has_assembly(&assembly.name);
+        }
+        result
     }
 
     /// What turns the code of methods into C#

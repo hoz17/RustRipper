@@ -13,6 +13,8 @@ pub mod metadata;
 pub mod model;
 pub mod names;
 pub mod needs;
+pub mod packages;
+pub mod registry;
 pub mod repair;
 pub mod script_types;
 pub mod source;

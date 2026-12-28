@@ -34,6 +34,10 @@ With this file, do not use `cargo build --target …`: build scripts would then 
 
 The pictures in `docs/images` show a public sample game, never a private one. The app takes them itself: build it with `--features screenshots` and set `RUSTRIPPER_PICTURES` to `<folder>|<file>|<file>…`. See `screenshots.rs`.
 
+### List of packages
+
+`tools/index_packages.py` writes `crates/ripper-code/data/packages.json.gz`, the names in the code of packages by which `registry` recognizes them. It asks the registries of Unity and OpenUPM for the newest versions of the packages which are listed at its beginning and of everything they need, and keeps what it has read in `target/packages`. The first time takes about 15 minutes and downloads several gigabytes. Add a package there if many games use it.
+
 ## Before a commit
 
 ```
@@ -59,6 +63,7 @@ The examples are tools for looking at a game: `cargo run --release -p <crate> --
 | `ripper-code` | `interfaces <game> <folder>` | Draws all user interfaces into images |
 | `ripper-code` | `decompile <game>` | How many methods can be read, and the reasons for the others |
 | `ripper-code` | `decompile <game> <Namespace.Type>…` | The C# code of types |
+| `ripper-code` | `packages <game> [<editor>]` | Which packages a project would use instead of restored code, and why not others |
 | `ripper-code` | `types`, `scripts`, `script_fields` | The types of a game and the stored fields of its scripts |
 | `ripper-code` | `arm64 <game> [<address>/<count>]…` | What was found out about a native program, and its instructions at an address |
 
@@ -98,7 +103,7 @@ The count of methods without gaps says nothing about whether the code is right. 
 ## Release
 
 1. Set `version` in `Cargo.toml` and run `cargo update --workspace`.
-2. Run the tests, commit and push.
+2. Run `python tools/index_packages.py`, so that new versions of packages are known. Run the tests, commit and push.
 3. Run `python tools/package.py [platform]` for each platform. It builds the programs without local paths in them and writes `target/package/RustRipper-<version>….zip`, or `.tar.gz` for Linux, with the licenses of all crates. The updater looks for these names.
 4. Unpack the file and try both programs with a game. The programs for x64 and x86 must export the same files. Compare them, because numbers which are too large for 32 bits give wrong values without an error.
 5. Create the tag `<version>` and a release with the name `RustRipper-<version>`, and add the files.

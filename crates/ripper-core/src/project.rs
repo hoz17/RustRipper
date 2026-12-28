@@ -10,7 +10,7 @@ use ripper_io::{Bytes, Error, Pointer, Result, Value, bail};
 use crate::animation::{NEW_OBJECT, Names, NewObject, build_controller, fill_clip};
 use crate::class;
 use crate::convert::{add_tangent_modes, convert, set};
-use crate::game::{AssetId, Game};
+use crate::game::{AssetId, Game, ScriptName};
 use crate::mesh::{read_mesh, to_obj};
 use crate::names::{UniqueNames, fix_file_name, fix_path, without_copy_suffix};
 use crate::options::{AudioFormat, ExportOptions, Folders, ImageFormat, ShaderVariants};
@@ -82,6 +82,22 @@ pub trait ScriptSources: Send + Sync {
     }
     /// The names of all assemblies which the scripts can use
     fn assemblies(&self) -> Vec<String> {
+        Vec::new()
+    }
+    /// The names and versions of the packages which the project uses instead of scripts
+    fn packages(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
+    /// The names of those packages which are on OpenUPM, and of what they need from there
+    fn openupm_packages(&self) -> Vec<String> {
+        Vec::new()
+    }
+    /// The GUID of a script which is in a package
+    fn package_script(&self, _script: &ScriptName) -> Option<Guid> {
+        None
+    }
+    /// The declarations of the code in packages, with which the scripts can be checked. They are not a part of the project.
+    fn package_files(&self) -> Vec<(String, String)> {
         Vec::new()
     }
 }
@@ -163,7 +179,9 @@ impl Project {
         builder.add_assets(&summaries);
         let mut files = builder.files;
         let assemblies = scripts.as_ref().map(|s| s.assemblies()).unwrap_or_default();
-        files.extend(settings::project_files(&game, &files, &assemblies));
+        let packages = scripts.as_ref().map(|s| s.packages()).unwrap_or_default();
+        let openupm = scripts.as_ref().map(|s| s.openupm_packages()).unwrap_or_default();
+        files.extend(settings::project_files(&game, &files, &assemblies, (&packages, &openupm)));
         let mut locations = HashMap::with_capacity(ids.len());
         for (index, file) in files.iter().enumerate() {
             let mut used = HashSet::new();
@@ -280,9 +298,13 @@ impl Project {
                 && let Some(script) = self.game.script_name(target)
             {
                 let number = i64::from(assemblies::script_number(&script.namespace, &script.class));
+                let in_package = || self.scripts.as_ref().and_then(|s| s.package_script(script));
                 let (number, guid) = match assemblies::engine_assembly(&script.assembly, self.game.version) {
                     Some(guid) => (number, guid),
-                    None => (SCRIPT_NUMBER, script_guid(&script.assembly, &script.namespace, &script.class)),
+                    None => {
+                        let own = || script_guid(&script.assembly, &script.namespace, &script.class);
+                        (SCRIPT_NUMBER, in_package().unwrap_or_else(own))
+                    }
                 };
                 return format!("{{fileID: {number}, guid: {}, type: 3}}", guid_text(guid));
             }
@@ -459,6 +481,11 @@ impl Project {
     pub fn late_scripts(&self) -> Vec<Output> {
         let files = self.scripts.as_deref().map(ScriptSources::late_files).unwrap_or_default();
         files.into_iter().map(|(path, text)| Output { path: format!("Assets/{path}"), data: text.into() }).collect()
+    }
+
+    /// The declarations of the code in packages, see [`ScriptSources::package_files`].
+    pub fn package_files(&self) -> Vec<(String, String)> {
+        self.scripts.as_deref().map(ScriptSources::package_files).unwrap_or_default()
     }
 
     /// The content of a file and the extension if it is only known now.

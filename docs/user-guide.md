@@ -60,7 +60,7 @@ The gear at the top right or Ctrl+, opens the settings. Every change is used at 
 |---|---|
 | General | Language, light or dark, size of the interface, opening the last game at the start, number of processor cores, list of recent games |
 | Viewing files | Size of the letters in code, line numbers, playing sounds and videos when they are selected, repeating, volume, grid of 3D models |
-| Opening games | How much of the scripts is created, folders for assets of bundles, Unity version for files which do not contain it |
+| Opening games | How much of the scripts is created, original packages or restored code, folders for assets of bundles, Unity version for files which do not contain it |
 | Exporting | Formats of textures and sounds, `.meta` files, additional images of sprites and models of meshes, folder, kinds of files which are selected at first |
 | Updates | Whether the program looks for a new version when it opens, a button to look now, and one to install it |
 | About | Version, source code, folder with the saved settings |
@@ -99,6 +99,17 @@ The folder gets the structure of a Unity project: `Assets`, `Packages` and `Proj
 
 The settings have two choices for other programs than Unity: each sprite as a PNG image, and each mesh as an OBJ model. These files are in the folder `Extra` beside `Assets`, so Unity does not import them.
 
+### Packages
+
+Much of the code in a game comes from packages, such as the user interface (uGUI), the Universal Render Pipeline, Addressables or UniTask. The project uses the original packages instead of restored code if they can be recognized. They are in `Packages/manifest.json`, scenes and prefabs refer to their scripts, and Unity downloads them when it opens the project for the first time.
+
+- Packages which are a part of the Unity editor need an installed editor with the same version as the game, except for the last number.
+- About 170 other packages from the registry of Unity and from [OpenUPM](https://openupm.com) are recognized by the names in their code. The app has a list of them and does not send anything about the game. A game does not say where a package came from, so one which its developers copied into the project is recognized too.
+- The version is the one whose names fit best. It can differ in the last number from the one which the game was made with.
+- If the game has a type or a member which no version of the package has, the developers changed the package. Then its code is restored like the one of the game. Changes only inside of methods are not noticed.
+- `--packages installed` only uses the packages of the installed editor and what they need. `--packages game` restores the code of all packages. Both are also in the settings.
+- Shaders of these packages are still exported to `Assets` too, because materials refer to them.
+
 ### Scripts which compile
 
 Unity runs no script while one of them has an error. So after an export with all scripts, they are compiled with the Unity editor on your computer. This takes about half a minute and happens only during an export.
@@ -126,6 +137,7 @@ rustripper-cli export <game>... --output <folder> [--only <text>]
 | `--scripts` | `full`, `declarations`, `none` |
 | `--folders` | `original`, `types` |
 | `--unity` | The version for files which do not contain it, such as `2022.3.0f1` |
+| `--packages` | `original`, `installed`, `game` |
 | `--images` | `png`, `tga`, `bmp`, `jpg` |
 | `--sounds` | `original`, `wav` |
 | `--meta` | `yes`, `no` |

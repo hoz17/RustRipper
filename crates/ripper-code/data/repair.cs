@@ -1,11 +1,12 @@
 // Compiles the scripts of an exported project like the Unity editor does, and changes the code which still has errors.
 //
-//     dotnet repair.dll <project> <Editor/Data> <threads> <file with the paths of the scripts> <version>
+//     dotnet repair.dll <project> <Editor/Data> <threads> <file with the paths of the scripts> <version> <packages>
 //
 // RustRipper compiles this file with the C# compiler of an installed editor and runs it with the .NET of the editor.
 // A statement with an error becomes a comment with the code, and the rest of its method stays as it is. The body of a
 // method is only replaced as a whole if this does not help. Only the scripts in the list are read and changed, because
-// the folder can also have files of the user. Each line of the output starts with a word for RustRipper:
+// the folder can also have files of the user. The last folder has declarations of packages which the scripts use, but which
+// are not in the project. Each line of the output starts with a word for RustRipper:
 //
 //     step <parts> <name>               what is done now
 //     done                              a part of it is done
@@ -45,7 +46,7 @@ internal static class Program
         var parallel = new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, int.Parse(args[2])) };
         Say("step 0 Reading scripts");
         string[] scripts = File.ReadAllLines(args[3]).Where(l => l.Length > 0).Select(l => Path.GetFullPath(Path.Combine(args[0], l))).ToArray();
-        var project = new Project(assets, data, scripts, args[4], parallel);
+        var project = new Project(assets, data, scripts, args[4], Path.GetFullPath(args[5]), parallel);
         Say($"step {project.Compilations.Count} Compiling scripts");
         int found = 0;
         var left = new ConcurrentBag<string>();
@@ -139,17 +140,23 @@ internal sealed class Project
     private readonly ConcurrentDictionary<string, ConcurrentBag<SyntaxTree>> m_Trees = new ConcurrentDictionary<string, ConcurrentBag<SyntaxTree>>();
     private readonly Dictionary<string, MetadataReference> m_Libraries = new Dictionary<string, MetadataReference>(StringComparer.OrdinalIgnoreCase);
 
-    public Project(string assets, string data, string[] scripts, string editorVersion, ParallelOptions parallel)
+    public Project(string assets, string data, string[] scripts, string editorVersion, string packages, ParallelOptions parallel)
     {
         Scripts = new HashSet<string>(scripts);
         AddLibraries(assets, data, UnusedModules(assets, data));
         var folders = new Dictionary<string, string>();
-        foreach (string file in Directory.GetFiles(assets, "*.asmdef", SearchOption.AllDirectories))
+        // The code of packages is not checked, because it is not in the project.
+        var foreign = new HashSet<string>();
+        foreach (string file in new[] { assets, packages }.SelectMany(f => Directory.GetFiles(f, "*.asmdef", SearchOption.AllDirectories)))
         {
             string text = File.ReadAllText(file);
             string name = Regex.Match(text, "\"name\"\\s*:\\s*\"([^\"]*)\"").Groups[1].Value;
             string list = Regex.Match(text, "\"references\"\\s*:\\s*\\[([^\\]]*)\\]").Groups[1].Value;
             folders[Path.GetDirectoryName(file)] = name;
+            if (file.StartsWith(packages, StringComparison.Ordinal))
+            {
+                foreign.Add(name);
+            }
             m_References[name] = Regex.Matches(list, "\"([^\"]*)\"").Cast<Match>().Select(m => m.Groups[1].Value).ToList();
         }
         string version = editorVersion.Split('.')[0];
@@ -161,7 +168,8 @@ internal sealed class Project
         var options = new CSharpParseOptions(LanguageVersion.CSharp9, DocumentationMode.None, SourceCodeKind.Regular, symbols);
         m_Options = options;
         m_Generators = FindGenerators(FindFolder(data, "Tools/BuildPipeline/Unity.SourceGenerators", "../BuildPipeline/Unity.SourceGenerators"));
-        Parallel.ForEach(scripts.Where(File.Exists), parallel, file =>
+        string[] declarations = Directory.GetFiles(packages, "*.cs", SearchOption.AllDirectories);
+        Parallel.ForEach(scripts.Where(File.Exists).Concat(declarations), parallel, file =>
         {
             byte[] bytes = File.ReadAllBytes(file);
             if (bytes.Length > 2 && bytes[0] == 0xEF && bytes[1] == 0xBB)
@@ -172,7 +180,7 @@ internal sealed class Project
                 }
             }
             SyntaxTree tree = CSharpSyntaxTree.ParseText(File.ReadAllText(file), options, file);
-            m_Trees.GetOrAdd(FindAssembly(file, assets, folders), _ => new ConcurrentBag<SyntaxTree>()).Add(tree);
+            m_Trees.GetOrAdd(FindAssembly(file, file.StartsWith(packages, StringComparison.Ordinal) ? packages : assets, folders), _ => new ConcurrentBag<SyntaxTree>()).Add(tree);
         });
         // The predefined assemblies can use all others.
         string[] predefined = { "Assembly-CSharp-firstpass", "Assembly-CSharp" };
@@ -185,7 +193,7 @@ internal sealed class Project
                 known.Add(name);
             }
         }
-        Compilations = m_References.Keys.ToList().Select(Create).Where(c => c != null).ToList();
+        Compilations = m_References.Keys.Where(name => !foreign.Contains(name)).ToList().Select(Create).Where(c => c != null).ToList();
     }
 
     private static string FindAssembly(string file, string assets, Dictionary<string, string> folders)

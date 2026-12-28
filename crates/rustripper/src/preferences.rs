@@ -160,6 +160,7 @@ impl Preferences {
         let (open, stored) = (&mut result.open, &value["open"]);
         read(&mut open.scripts, choice(&stored["scripts"]));
         read(&mut open.folders, choice(&stored["folders"]));
+        read(&mut open.packages, choice(&stored["packages"]));
         open.version = stored["unity_version"].as_str().and_then(|v| v.parse().ok());
 
         let (export, stored) = (&mut result.export, &value["export"]);
@@ -195,6 +196,7 @@ impl Preferences {
             "open": {
                 "scripts": self.open.scripts.code(),
                 "folders": self.open.folders.code(),
+                "packages": self.open.packages.code(),
                 "unity_version": self.open.version.map(|v| v.to_string()),
             },
             "export": {
@@ -248,7 +250,7 @@ impl Preferences {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ripper_core::options::{AudioFormat, Folders, ImageFormat, ScriptDetail, ShaderVariants};
+    use ripper_core::options::{AudioFormat, Folders, ImageFormat, PackageSource, ScriptDetail, ShaderVariants};
 
     #[test]
     fn preferences_can_be_read_again() {
@@ -262,7 +264,13 @@ mod tests {
             export_folder: Some("out".into()),
             excluded: vec![FileKind::Audio, FileKind::Script],
             shows_exported: true,
-            open: OpenOptions { scripts: ScriptDetail::Declarations, folders: Folders::Types, version: "2021.3.5f1".parse().ok() },
+            open: OpenOptions {
+                scripts: ScriptDetail::Declarations,
+                folders: Folders::Types,
+                version: "2021.3.5f1".parse().ok(),
+                packages: PackageSource::Game,
+                editor: None,
+            },
             export: ExportOptions {
                 images: ImageFormat::Tga,
                 audio: AudioFormat::Wav,

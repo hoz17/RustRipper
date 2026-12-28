@@ -42,6 +42,7 @@
 | Script game IL2CPP ARM64 | ✅ | ✅ | C# lấy từ mã máy. Chỗ không đọc được thành comment |
 | Script game IL2CPP cho chip khác | 🟡 | 🟡 | Chỉ có khai báo |
 | Script compile được trong Unity | – | ✅ | Unity trên máy kiểm tra sau khi xuất, câu lệnh lỗi thành comment. Game bị làm rối tên thì còn nhiều lỗi |
+| Package gốc | – | ✅ | Dùng bản gốc của URP, uGUI, Addressables, UniTask và khoảng 170 package khác từ Unity và OpenUPM thay cho code được rã. Phiên bản có thể lệch một chút |
 | Texture, sprite | ✅ | ✅ | PNG, TGA, BMP hoặc JPEG |
 | Âm thanh | ✅ | ✅ | Định dạng gốc hoặc WAV |
 | Video | 🟡 | ✅ | Chỉ phát được trên Windows |
@@ -71,7 +72,8 @@ Cột đầu ai cũng kiểm tra lại được vì mã nguồn của game này 
 | Method có code | 69.226 | 130.939 | 220.229 |
 | Đọc được, không còn chỗ thiếu | 62.809 (90,7%) | 117.776 (89,9%) | 220.224 (99,99%) |
 | Riêng code của chính game | 591/600 (98,5%) | 7.371/7.444 (99,0%) | tất cả |
-| Lỗi compile của mọi script trước khi sửa | 156 | 155 | 105 |
+| Lỗi compile của mọi script trước khi sửa, khi rã cả package | 156 | 155 | 105 |
+| Như trên, khi dùng package gốc | 0 | | |
 | Câu lệnh và method thành comment | 106 và 8 | 120 và 30 | 61 và 43 |
 | … trong đó thuộc code của chính game | 0 | 1 | 1 |
 | **Lỗi compile trong Unity 6 sau khi sửa** | **0** | **0** | **0** |

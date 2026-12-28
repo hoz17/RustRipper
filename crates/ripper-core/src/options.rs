@@ -46,6 +46,22 @@ impl Choice for Folders {
     const ALL: &'static [(Self, &'static str)] = &[(Self::Original, "original"), (Self::Types, "types")];
 }
 
+/// Where the code of the packages of Unity comes from, such as the one for user interfaces
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PackageSource {
+    /// The project uses the original packages: those of an installed editor and those which Unity downloads.
+    #[default]
+    Original,
+    /// The project only uses packages which are a part of an installed editor, and what they need.
+    Installed,
+    /// The code in the game is restored like the one of the game itself.
+    Game,
+}
+
+impl Choice for PackageSource {
+    const ALL: &'static [(Self, &'static str)] = &[(Self::Original, "original"), (Self::Installed, "installed"), (Self::Game, "game")];
+}
+
 /// Choices which decide what the project contains. They are needed when a game is opened.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct OpenOptions {
@@ -53,6 +69,9 @@ pub struct OpenOptions {
     pub folders: Folders,
     /// The version of Unity for games whose files do not contain it
     pub version: Option<UnityVersion>,
+    pub packages: PackageSource,
+    /// The folder of a Unity editor, for editors which Unity Hub does not know
+    pub editor: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
