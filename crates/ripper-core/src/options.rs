@@ -1,5 +1,7 @@
 //! What can be chosen about opening and exporting games. The window and the command line have the same choices.
 
+use std::path::PathBuf;
+
 use ripper_io::UnityVersion;
 
 /// Something which can be chosen from a list. Each choice has a name for files and for the command line.
@@ -98,6 +100,10 @@ pub struct ExportOptions {
     pub has_sprite_images: bool,
     /// Whether meshes are also written as OBJ files
     pub has_mesh_models: bool,
+    /// Whether scripts are compiled with an installed Unity editor, and code with errors becomes comments
+    pub checks_scripts: bool,
+    /// The folder of the editor, if it is not where Unity Hub puts them
+    pub editor: Option<PathBuf>,
 }
 
 impl Default for ExportOptions {
@@ -109,6 +115,8 @@ impl Default for ExportOptions {
             has_meta_files: true,
             has_sprite_images: false,
             has_mesh_models: false,
+            checks_scripts: true,
+            editor: None,
         }
     }
 }

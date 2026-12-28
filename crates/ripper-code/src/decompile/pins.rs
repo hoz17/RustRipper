@@ -139,7 +139,8 @@ fn pin_list(context: &mut Context, list: &mut Block) {
         };
         let end = if is_kept { list.len() } else { index + 1 };
         let mut inside: Block = list.drain(index..end).collect();
-        for place in places.into_iter().rev() {
+        let mut pinned = Vec::new();
+        for place in places {
             let of = context.type_of(&place);
             let of = if let Type::Reference(inner) = of { (*inner).clone() } else { of };
             let pointer = Type::Pointer(std::sync::Arc::new(of));
@@ -157,7 +158,9 @@ fn pin_list(context: &mut Context, list: &mut Block) {
                     }
                 });
             });
-            let value = Expr::Cast(pointer, Box::new(Expr::AddressOf(Box::new(place))));
+            pinned.push((variable, Expr::Cast(pointer, Box::new(Expr::AddressOf(Box::new(place))))));
+        }
+        for (variable, value) in pinned.into_iter().rev() {
             inside = vec![Stmt::Fixed(variable, value, inside)];
         }
         list.splice(index..index, inside);

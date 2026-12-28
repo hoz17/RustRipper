@@ -1,7 +1,7 @@
 //! The types of a game, no matter whether they come from .NET assemblies or from IL2CPP.
 
-use std::collections::HashMap;
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, OnceLock};
 
 /// The position of a type in `Code`.
 pub type TypeId = u32;
@@ -13,6 +13,8 @@ pub struct Code {
     pub types: Vec<TypeDef>,
     /// The types with a namespace and name which are not in another type.
     names: HashMap<(Arc<str>, Arc<str>), Vec<TypeId>>,
+    /// Pairs of an assembly and another one which can use its internal members
+    friends: OnceLock<HashSet<(u32, u32)>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -435,6 +437,29 @@ impl Code {
                 self.names.entry((definition.namespace.clone(), definition.name.clone())).or_default().push(id as TypeId);
             }
         }
+    }
+
+    /// Whether an assembly gives another one access to its internal members. The attributes must be known before the first call.
+    pub fn is_friend(&self, assembly: u32, other: u32) -> bool {
+        self.friends().contains(&(assembly, other))
+    }
+
+    /// Pairs of an assembly and another one which can use its internal members
+    pub fn friends(&self) -> &HashSet<(u32, u32)> {
+        self.friends.get_or_init(|| {
+            let mut result = HashSet::new();
+            for (index, assembly) in self.assemblies.iter().enumerate() {
+                for attribute in &assembly.attributes {
+                    let is_friend = self.name_of(&attribute.attribute_type).is_some_and(|(_, name)| name == "InternalsVisibleToAttribute");
+                    if let Some(Argument::Constant(Constant::String(name))) = attribute.arguments.first().filter(|_| is_friend) {
+                        let name = name.split(',').next().unwrap_or_default().trim();
+                        let others = self.assemblies.iter().enumerate().filter(|(_, other)| other.name == name);
+                        result.extend(others.map(|(other, _)| (index as u32, other as u32)));
+                    }
+                }
+            }
+            result
+        })
     }
 
     pub fn get(&self, id: TypeId) -> &TypeDef {

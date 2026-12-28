@@ -216,6 +216,45 @@ impl Decompiler {
         })
     }
 
+    /// Finds the call of the constructor of the parent, whose code stands at the start of a constructor.
+    pub(super) fn base_constructor(&self, context: &Context, block: &mut Block) -> Option<ConstructorCall> {
+        let super::Source::Arm64(program) = &self.source else { return None };
+        let own = self.code.definition(&context.owner)?;
+        let parent = self.code.get(own).parent.clone().filter(|_| self.code.get(own).kind == Kind::Class)?;
+        let id = self.code.definition(&parent)?;
+        let has_simple = |m: &Method| &*m.name == ".ctor" && m.parameters.is_empty() && is_accessible(context, id, m.flags);
+        if self.code.get(id).methods.iter().any(has_simple) {
+            return None;
+        }
+        let mut values: Vec<(u32, Expr)> = Vec::new();
+        let mut used = Vec::new();
+        for (position, statement) in block.iter().enumerate() {
+            let Stmt::Expr(Expr::Assign(None, target, value)) = statement else { break };
+            let Expr::Field(Some(object), field) = &**target else { break };
+            let Some((owner, index)) = field.id.filter(|_| **object == Expr::This) else { break };
+            if owner == id && values.iter().all(|(i, _)| *i != index) {
+                values.push((index, (**value).clone()));
+                used.push(position);
+            }
+        }
+        // The values are needed before the first statement, where only the parameters are known.
+        let is_early = |value: &Expr| {
+            let mut result = true;
+            value.visit(&mut |part| {
+                result &= !matches!(part, Expr::This) && !matches!(part, Expr::Variable(v) if *v as usize >= context.parameters);
+            });
+            result
+        };
+        if !values.iter().all(|(_, value)| is_early(value)) {
+            return None;
+        }
+        let (method, arguments) = self.find_constructor(program, context, &parent, &values)?;
+        for position in used.into_iter().rev() {
+            block.remove(position);
+        }
+        Some(ConstructorCall { is_base: true, method: Arc::new(method), arguments, position: 0 })
+    }
+
     /// Turns `new T { a = x }` into `new T(x)` if other code cannot give this field a value.
     pub(super) fn restore_constructor(
         &self,

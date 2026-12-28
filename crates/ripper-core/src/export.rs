@@ -18,6 +18,8 @@ pub struct Report {
     pub written: usize,
     /// The paths of files which could not be created, with the reasons.
     pub failed: Vec<(String, String)>,
+    /// The paths of the C# files which were written
+    pub scripts: Vec<String>,
 }
 
 /// Writes some files of a project. The folder is created if it does not exist.
@@ -36,7 +38,13 @@ pub fn export(project: &Project, files: &[usize], folder: &Path, options: &Expor
         progress.advance();
         let mut report = report.lock().unwrap();
         match result {
-            Ok(()) => report.written += 1,
+            Ok(()) => {
+                report.written += 1;
+                let path = &project.files[index].path;
+                if path.ends_with(".cs") {
+                    report.scripts.push(path.clone());
+                }
+            }
             Err(error) => report.failed.push((project.files[index].path.clone(), error.to_string())),
         }
         if let Some(Err(error)) = extra {
@@ -47,6 +55,7 @@ pub fn export(project: &Project, files: &[usize], folder: &Path, options: &Expor
     let mut report = report.into_inner().unwrap();
     write_late_scripts(project, files, folder, &mut report);
     report.failed.sort();
+    report.scripts.sort();
     Ok(report)
 }
 
@@ -67,7 +76,12 @@ fn write_late_scripts(project: &Project, files: &[usize], folder: &Path, report:
             continue;
         }
         match write(folder, &file.path, &file.data) {
-            Ok(()) => report.written += usize::from(is_new),
+            Ok(()) => {
+                report.written += usize::from(is_new);
+                if file.path.ends_with(".cs") && !written.contains(file.path.as_str()) {
+                    report.scripts.push(file.path);
+                }
+            }
             Err(error) => report.failed.push((file.path, error.to_string())),
         }
     }

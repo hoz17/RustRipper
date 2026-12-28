@@ -668,7 +668,9 @@ pub fn complete(context: &Context, method: &Method, result: &Type, has_values: b
         let _ = flow.function(&function.block, start.clone());
         flow.results = results;
         let mut own = HashSet::new();
-        add_declared(&function.block, &mut |variable| drop(own.insert(Root::Variable(variable))));
+        add_declared(&function.block, &mut |variable| {
+            own.insert(Root::Variable(variable));
+        });
         let missing = flow.missing.iter().filter(|root| !own.contains(root) && **root != Root::This);
         needs.insert(function.name.clone(), missing.copied().collect::<Vec<_>>());
     });

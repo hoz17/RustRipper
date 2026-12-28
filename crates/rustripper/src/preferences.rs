@@ -169,6 +169,8 @@ impl Preferences {
         read(&mut export.has_meta_files, stored["meta_files"].as_bool());
         read(&mut export.has_sprite_images, stored["sprite_images"].as_bool());
         read(&mut export.has_mesh_models, stored["mesh_models"].as_bool());
+        read(&mut export.checks_scripts, stored["check_scripts"].as_bool());
+        export.editor = path(&stored["editor"]);
         result
     }
 
@@ -202,6 +204,8 @@ impl Preferences {
                 "meta_files": self.export.has_meta_files,
                 "sprite_images": self.export.has_sprite_images,
                 "mesh_models": self.export.has_mesh_models,
+                "check_scripts": self.export.checks_scripts,
+                "editor": self.export.editor,
             },
             "export_folder": self.export_folder,
             "excluded": excluded,
@@ -266,6 +270,8 @@ mod tests {
                 has_meta_files: false,
                 has_sprite_images: true,
                 has_mesh_models: true,
+                checks_scripts: false,
+                editor: Some("editor".into()),
             },
             view: ViewOptions {
                 code_size: 15.5,

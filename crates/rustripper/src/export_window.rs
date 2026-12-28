@@ -6,8 +6,9 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 
 use eframe::egui::{self, Id, Modal, RichText, Ui, vec2};
+use ripper_code::repair::{Check, export_checked};
 use ripper_core::Progress;
-use ripper_core::export::{Report, export};
+use ripper_core::export::Report;
 use ripper_core::options::Choice;
 use ripper_core::project::{FileKind, Project};
 
@@ -31,8 +32,8 @@ pub struct ExportWindow {
 
 enum State {
     Choosing,
-    Running(Progress, Receiver<Result<Report, String>>),
-    Finished(Report),
+    Running(Progress, Receiver<Result<(Report, Check), String>>),
+    Finished(Report, Check),
     Failed(String),
 }
 
@@ -62,16 +63,18 @@ impl ExportWindow {
             match &self.state {
                 State::Choosing => is_open = self.show_choices(ui, project, preferences, palette),
                 State::Running(progress, _) => {
-                    let (_, part) = progress.state();
+                    let (step, part) = progress.state();
                     ui.add_space(10.0);
-                    ui.add(egui::ProgressBar::new(part.unwrap_or(0.0)).show_percentage());
+                    ui.weak(step_name(&step, words));
+                    let bar = egui::ProgressBar::new(part.unwrap_or(0.0));
+                    ui.add(if part.is_some() { bar.show_percentage() } else { bar.animate(true) });
                     ui.add_space(10.0);
                     if ui.button(words.pick("Cancel", "Hủy")).clicked() {
                         progress.cancel();
                     }
                     ui.ctx().request_repaint_after_secs(0.05);
                 }
-                State::Finished(report) => {
+                State::Finished(report, check) => {
                     ui.label(format!("{} {}", number(report.written), words.pick("files were written.", "file đã được ghi.")));
                     if !report.failed.is_empty() {
                         ui.colored_label(
@@ -88,6 +91,7 @@ impl ExportWindow {
                             }
                         });
                     }
+                    show_check(ui, check, words, palette);
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
                         if ui.button(words.pick("Open the folder", "Mở thư mục")).clicked()
@@ -110,7 +114,7 @@ impl ExportWindow {
                 if let (true, true, Some(folder)) = (result.is_ok(), preferences.shows_exported, &self.folder) {
                     open_folder(folder);
                 }
-                self.state = result.map_or_else(State::Failed, State::Finished);
+                self.state = result.map_or_else(State::Failed, |(report, check)| State::Finished(report, check));
             }
             return true;
         }
@@ -195,11 +199,68 @@ impl ExportWindow {
         let progress = Progress::default();
         let (project, ctx, thread_progress) = (project.clone(), ctx.clone(), progress.clone());
         std::thread::spawn(move || {
-            let result = Preferences::with_threads(threads, || export(&project, &files, &folder, &options, &thread_progress));
+            let result = Preferences::with_threads(threads, || export_checked(&project, &files, &folder, &options, &thread_progress));
             let _ = sender.send(result.map_err(|e| e.to_string()));
             ctx.request_repaint();
         });
         self.state = State::Running(progress, receiver);
+    }
+}
+
+/// The names of the steps of an export come from other crates, which only know English.
+fn step_name(step: &str, words: Words) -> &str {
+    match step {
+        "Writing files" => words.pick("Writing files", "Đang ghi file"),
+        "Preparing the C# compiler" => words.pick("Preparing the C# compiler", "Đang chuẩn bị trình biên dịch C#"),
+        "Reading scripts" => words.pick("Reading scripts", "Đang đọc script"),
+        "Compiling scripts" => words.pick("Compiling scripts", "Đang compile script"),
+        _ => step,
+    }
+}
+
+/// Tells whether the scripts compile.
+fn show_check(ui: &mut Ui, check: &Check, words: Words, palette: &Palette) {
+    ui.add_space(6.0);
+    match check {
+        Check::None => {}
+        Check::NoEditor => {
+            ui.weak(words.pick(
+                "No Unity editor was found, so the scripts were not compiled. You can choose one in the settings.",
+                "Không tìm thấy Unity Editor nên chưa compile thử script. Bạn có thể chọn trong cài đặt.",
+            ));
+        }
+        Check::Failed(error) => {
+            ui.colored_label(
+                palette.error,
+                format!("{} {error}", words.pick("The scripts were not compiled:", "Chưa compile được script:")),
+            );
+        }
+        Check::Done(outcome) if outcome.found == 0 => {
+            ui.label(format!("{} Unity {}.", words.pick("The scripts compile with", "Script compile được bằng"), outcome.version));
+        }
+        Check::Done(outcome) => {
+            let (statements, methods) = (number(outcome.statements), number(outcome.methods));
+            ui.label(match words {
+                Words::Vietnamese => format!(
+                    "Đã compile script bằng Unity {}. {statements} câu lệnh và {methods} hàm bị lỗi đã được chuyển thành comment.",
+                    outcome.version
+                ),
+                _ => format!(
+                    "The scripts were compiled with Unity {}. {statements} statements and {methods} methods with errors became comments.",
+                    outcome.version
+                ),
+            });
+            ui.weak(words.pick("Search for \"Does not compile\" to find them.", "Tìm \"Does not compile\" để xem các chỗ đó."));
+            if !outcome.left.is_empty() {
+                let text = words.pick("errors are left:", "lỗi còn lại:");
+                ui.colored_label(palette.error, format!("{} {text}", number(outcome.left.len())));
+                egui::ScrollArea::vertical().id_salt("left").max_height(120.0).show(ui, |ui| {
+                    outcome.left.iter().take(500).for_each(|error| {
+                        ui.weak(error);
+                    });
+                });
+            }
+        }
     }
 }
 

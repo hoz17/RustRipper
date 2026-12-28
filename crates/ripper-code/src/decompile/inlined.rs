@@ -295,9 +295,17 @@ impl Decompiler {
         });
     }
 
-    /// Puts the calls back.
-    pub(super) fn restore_calls(&self, context: &mut Context, graph: &mut Graph) {
+    /// Puts the calls back in the code of a method.
+    pub(super) fn restore_calls(&self, context: &mut Context, graph: &mut Graph, own: Option<MethodId>) {
         let super::Source::Arm64(program) = &self.source else { return };
+        let own_events: usize = graph.nodes.iter().map(|n| n.statements.len()).sum();
+        // The code of a method also looks like a call of itself. Two methods with the same code must not call each other.
+        let is_own = |body: &Body| {
+            body.method
+                .id
+                .zip(own)
+                .is_some_and(|(id, own)| id == own || id.owner == own.owner && id.index > own.index && body.events * 4 >= own_events * 3)
+        };
         let mut failed: HashSet<(Member, Vec<Type>)> = HashSet::new();
         self.inline_arguments(context, graph);
         for _ in 0..MAX_CALLS {
@@ -322,7 +330,7 @@ impl Decompiler {
             let mut is_found = false;
             for body in candidates {
                 let id = body.method.id.map(Member::Method);
-                if id.is_none_or(|id| !is_member_accessible(context, id)) {
+                if id.is_none_or(|id| !is_member_accessible(context, id)) || is_own(body) {
                     continue;
                 }
                 // Each call has to replace a use of the member.

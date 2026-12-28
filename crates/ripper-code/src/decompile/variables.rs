@@ -574,7 +574,9 @@ pub fn name_variables(context: &mut Context, block: &Block) {
         } else {
             type_name(context, &known.var_type)
         };
-        let name = names.add(&name);
+        // Some types of packages have names like variables: `quaternion.identity`.
+        let is_type = name.chars().all(|c| !c.is_uppercase()) && context.code.find(None, "Unity.Mathematics", &name).is_some();
+        let name = names.add(&if is_type { format!("{name}Value") } else { name });
         context.variables[variable as usize].name = name;
     }
 }

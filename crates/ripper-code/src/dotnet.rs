@@ -570,6 +570,8 @@ impl DotNet {
             let builder = Builder::new(self, &self.modules[i], &code);
             code.assemblies[i].attributes = builder.attributes(Token { table: ASSEMBLY, row: 1 });
         }
+        // Some libraries of Unity are not written in C#, so their type parameters do not say what they need.
+        crate::unmanaged::mark(&mut code);
         code
     }
 

@@ -44,6 +44,52 @@ pub struct Closures<'a, 'b> {
     depth: usize,
 }
 
+/// Turns `object = new Object { a = x, b = y }` into `object.a = x; object.b = y`, so that the values stay when the object
+/// is replaced by variables.
+fn separate_values(context: &Context, block: &mut Block) {
+    let code = context.code;
+    transform_lists(block, &mut |list| {
+        let mut index = 0;
+        while index < list.len() {
+            let position = index;
+            index += 1;
+            let Some((variable, Expr::New(method, _, members))) = variable_assignment(&list[position]) else { continue };
+            let of = context.variable_type(variable);
+            if members.is_empty() || !is_closure(code, &of) {
+                continue;
+            }
+            let owner = method.owner.clone();
+            let Some(id) = code.definition(&owner) else { continue };
+            let assign = |member: &Initializer| {
+                let Initializer::Member(name, value) = member else { return None };
+                let fields = &code.get(id).fields;
+                let number = fields.iter().position(|f| f.name == *name)?;
+                let field = FieldRef {
+                    owner: owner.clone(),
+                    name: name.clone(),
+                    id: Some((id, number as u32)),
+                    field_type: fields[number].field_type.substitute(owner.arguments(), &[]),
+                    is_static: false,
+                };
+                let target = Expr::Field(Some(Box::new(Expr::Variable(variable))), Arc::new(field));
+                Some(Stmt::Expr(Expr::Assign(None, Box::new(target), Box::new(value.clone()))))
+            };
+            let Some(values) = members.iter().map(assign).collect::<Option<Vec<_>>>() else { continue };
+            // The new values must not need the old object.
+            if values.iter().any(|v| matches!(v, Stmt::Expr(Expr::Assign(_, _, value)) if count_in_expression(value, variable) > 0)) {
+                continue;
+            }
+            if let Stmt::Expr(Expr::Assign(_, _, value)) = &mut list[position]
+                && let Expr::New(_, _, members) = &mut **value
+            {
+                members.clear();
+            }
+            index += values.len();
+            list.splice(position + 1..position + 1, values);
+        }
+    });
+}
+
 impl<'a, 'b> Closures<'a, 'b> {
     pub fn new(decompiler: &'a Decompiler, context: &'b mut Context<'a>) -> Self {
         let owner = context.owner.clone();
@@ -56,6 +102,7 @@ impl<'a, 'b> Closures<'a, 'b> {
         for (_, function) in std::mem::take(&mut self.functions) {
             block.push(Stmt::LocalFunction(function));
         }
+        separate_values(self.context, block);
         self.remove_objects(block);
         self.remove_unused_objects(block);
     }
@@ -294,5 +341,62 @@ impl<'a, 'b> Closures<'a, 'b> {
             });
             *part = value.clone();
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn first_values_of_shared_variables_stay() {
+        let field = |name: &str| Field {
+            name: name.into(),
+            flags: 6,
+            field_type: Type::STRING,
+            is_volatile: false,
+            constant: None,
+            offset: None,
+            attributes: Vec::new(),
+        };
+        let mut code = Code::default();
+        code.types.push(TypeDef { name: "<>c__DisplayClass1_0".into(), fields: vec![field("a"), field("b")], ..Default::default() });
+        let of = Type::Class(0);
+        let variable = |var_type: &Type| Variable {
+            name: String::new(),
+            var_type: var_type.clone(),
+            is_temporary: false,
+            reference: ReferenceKind::Ref,
+        };
+        let context = Context { code: &code, owner: Type::OBJECT, variables: vec![variable(&of), variable(&Type::STRING)], parameters: 0 };
+        let method = MethodRef {
+            owner: of.clone(),
+            name: ".ctor".into(),
+            id: None,
+            parameters: Vec::new(),
+            result: Type::VOID,
+            arguments: Vec::new(),
+            is_static: false,
+            is_inferred: false,
+        };
+        let new = |members| {
+            let new = Expr::New(Arc::new(method.clone()), Vec::new(), members);
+            Stmt::Expr(Expr::Assign(None, Box::new(Expr::Variable(0)), Box::new(new)))
+        };
+        let member = |name: &str, value| Initializer::Member(name.into(), value);
+        let mut block = vec![new(vec![member("a", Expr::Variable(1)), member("b", Expr::NULL)])];
+        separate_values(&context, &mut block);
+        assert_eq!(block.len(), 3);
+        assert_eq!(block[0], new(Vec::new()));
+        let is_assigned = |statement: &Stmt, name: &str, wanted: &Expr| {
+            matches!(statement, Stmt::Expr(Expr::Assign(None, target, value))
+                if **value == *wanted && matches!(&**target, Expr::Field(Some(_), field) if &*field.name == name))
+        };
+        assert!(is_assigned(&block[1], "a", &Expr::Variable(1)) && is_assigned(&block[2], "b", &Expr::NULL));
+        // A value which needs the old object
+        let old = vec![new(vec![member("a", Expr::Variable(0))])];
+        let mut block = old.clone();
+        separate_values(&context, &mut block);
+        assert_eq!(block, old);
     }
 }

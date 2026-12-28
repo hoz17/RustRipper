@@ -735,7 +735,13 @@ fn infer_arguments(context: &Context, value: &mut Expr) {
             is_certain &= infer(context, &result, &of, &mut found);
         }
     }
-    let is_same = found.iter().zip(&method.arguments).all(|(a, b)| a.as_ref() == Some(b));
+    // C# prefers a method without type parameters.
+    let has_plain = method.id.is_some_and(|id| {
+        context.code.get(id.owner).methods.iter().any(|other| {
+            other.name == definition.name && other.generic_parameters.is_empty() && other.parameters.len() == definition.parameters.len()
+        })
+    });
+    let is_same = !has_plain && found.iter().zip(&method.arguments).all(|(a, b)| a.as_ref() == Some(b));
     if is_certain && is_same {
         std::sync::Arc::make_mut(method).is_inferred = true;
     }

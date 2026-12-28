@@ -141,15 +141,24 @@ impl ScriptSources for Sources {
         let mut changed: BTreeMap<String, String> = BTreeMap::new();
         for _ in 0..5 {
             let outdated: HashSet<TypeId> = self.needs.outdated().into_iter().collect();
-            if outdated.is_empty() {
+            let new = self.needs.new_files(&self.code);
+            if outdated.is_empty() && new.is_empty() {
                 break;
+            }
+            for id in new {
+                let definition = self.code.get(id);
+                let folder = folder_name(&self.code.assemblies[definition.assembly as usize].name);
+                changed.insert(format!("Scripts/{folder}/{}.cs", identifier(&definition.name)), self.write(id));
             }
             let files = self.types.iter().filter(|(_, id)| outdated.contains(id));
             changed.extend(files.map(|(path, id)| (path.clone(), self.write(*id))));
         }
         let mut result: Vec<_> = changed.into_iter().collect();
         let mut friends: BTreeMap<u32, String> = BTreeMap::new();
-        for (assembly, user) in self.needs.friends() {
+        let mut all = self.needs.friends();
+        // The attributes of the assemblies themselves are not written.
+        all.extend(self.code.friends().iter().filter(|(assembly, _)| self.is_written[*assembly as usize]));
+        for (assembly, user) in all {
             let text = friends.entry(assembly).or_insert_with(|| "using System.Runtime.CompilerServices;\n\n".to_owned());
             text.push_str(&format!("[assembly: InternalsVisibleTo(\"{}\")]\n", self.code.assemblies[user as usize].name));
         }

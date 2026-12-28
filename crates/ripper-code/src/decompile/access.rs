@@ -37,7 +37,10 @@ pub fn is_accessible(context: &Context, owner: TypeId, flags: u16) -> bool {
         }
         around = code.get(current).declaring;
     }
-    let is_same_assembly = || code.get(own).assembly == code.get(owner).assembly;
+    let is_same_assembly = || {
+        let (own, owner) = (code.get(own).assembly, code.get(owner).assembly);
+        own == owner || code.is_friend(owner, own)
+    };
     let is_derived = || {
         let mut around = Some(own);
         while let Some(current) = around {
@@ -63,7 +66,10 @@ pub fn is_type_accessible(context: &Context, of: TypeId) -> bool {
     let definition = context.code.get(of);
     let Some(declaring) = definition.declaring else {
         let own = context.code.definition(&context.owner);
-        return definition.flags & 7 == 1 || own.is_some_and(|own| context.code.get(own).assembly == definition.assembly);
+        return definition.flags & 7 == 1
+            || own
+                .map(|own| context.code.get(own).assembly)
+                .is_some_and(|own| own == definition.assembly || context.code.is_friend(definition.assembly, own));
     };
     // The numbers for the visibility of classes in others are one more than those of members.
     let flags = match definition.flags & 7 {

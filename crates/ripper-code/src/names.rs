@@ -1,7 +1,7 @@
 //! Finds the shortest names with which types can be written at a place in the source code.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use crate::model::*;
 
@@ -25,32 +25,25 @@ const KEYWORDS: &str = " abstract as base bool break byte case catch char checke
     namespace new null object operator out override params private protected public readonly ref return sbyte sealed short sizeof \
     stackalloc static string struct switch this throw true try typeof uint ulong unchecked unsafe ushort using virtual void volatile while ";
 
-/// Types whose short names also exist in other namespaces
-const COMMON_TYPES: &[(&str, &str)] = &[
-    ("System", "Action Attribute Buffer Index Lazy Object Progress Random Range Tuple Type Version"),
-    ("System.Diagnostics", "Debug Process StackTrace Stopwatch Switch Trace"),
-    ("System.Drawing", "Color Point Rectangle Size"),
-    ("System.IO", "Directory File Path"),
-    ("System.Net.Mail", "Attachment"),
-    ("System.Numerics", "Matrix4x4 Plane Quaternion Vector Vector2 Vector3 Vector4"),
-    ("System.Reflection", "Assembly Binder Module Pointer"),
-    ("System.Threading", "Barrier Lock Monitor Semaphore Thread Timer Volatile"),
-    ("System.Timers", "Timer"),
-    (
-        "UnityEngine",
-        "Animation Animator Application Avatar Behaviour Cache Camera Canvas Collider Collision Color Compass Component \
-         Cursor Debug Display Event Flare Font Gizmos Gradient Grid GUI Input Joint Light Material Mesh Motion Object Ping \
-         Physics Plane Pose Projector Quaternion Random Ray Rect Renderer Resolution Screen Security Shader Skybox Social \
-         Space Sprite Terrain Texture Time Touch Tree Vector2 Vector3 Vector4",
-    ),
-    ("UnityEngine.SceneManagement", "Scene"),
-    ("UnityEngine.UI", "Button Dropdown Graphic Image InputField Mask Outline Scrollbar Selectable Shadow Slider Text Toggle"),
-    (
-        "UnityEngine.UIElements",
-        "Align Background Box Button Cursor Foldout Image Justify Label Length ListView Overflow Position Rotate Scale \
-         ScrollView Slider TextElement TextField Toggle Translate Visibility Wrap",
-    ),
-];
+/// The public types of .NET and the engine in a line for each namespace, from the example `type_names`. Builds do not contain
+/// the types which the game does not use, but the project does.
+const PUBLIC_TYPES: &str = include_str!("../data/type_names.txt");
+
+/// The same for packages
+const PACKAGE_TYPES: &str =
+    "UnityEngine.UI: Button Dropdown Graphic Image InputField Mask Outline Scrollbar Selectable Shadow Slider Text Toggle";
+
+/// The namespaces which have a public type with a name
+fn public_namespaces(name: &str) -> &'static [&'static str] {
+    static NAMES: LazyLock<HashMap<&str, Vec<&str>>> = LazyLock::new(|| {
+        let mut result: HashMap<&str, Vec<&str>> = HashMap::new();
+        for (namespace, names) in PUBLIC_TYPES.lines().chain([PACKAGE_TYPES]).filter_map(|line| line.split_once(": ")) {
+            names.split_ascii_whitespace().for_each(|name| result.entry(name).or_default().push(namespace));
+        }
+        result
+    });
+    NAMES.get(name).map_or(&[], Vec::as_slice)
+}
 
 /// Makes a name which is allowed in C#. Compilers and tools which hide names create others.
 pub fn identifier(name: &str) -> String {
@@ -156,6 +149,7 @@ impl<'a> Scope<'a> {
     fn is_visible(&self, id: TypeId) -> bool {
         let definition = self.code.get(id);
         definition.assembly == self.assembly
+            || self.code.is_friend(definition.assembly, self.assembly)
             || definition.flags & type_flags::VISIBILITY == type_flags::PUBLIC && self.is_referenced(definition.assembly)
     }
 
@@ -225,9 +219,7 @@ impl<'a> Scope<'a> {
         }
         // Builds do not contain types which the game does not use, but the project of the editor does.
         let is_missing = |namespace: &str| !candidates.iter().any(|&id| *self.code.get(id).namespace == *namespace);
-        let is_elsewhere = COMMON_TYPES.iter().any(|(namespace, names)| {
-            self.usings.contains(*namespace) && names.split_ascii_whitespace().any(|n| n == name) && is_missing(namespace)
-        });
+        let is_elsewhere = public_namespaces(name).iter().any(|namespace| self.usings.contains(*namespace) && is_missing(namespace));
         if is_elsewhere && matches!(result, Meaning::Type(_)) { Meaning::Other } else { result }
     }
 

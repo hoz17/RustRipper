@@ -40,6 +40,10 @@ pub struct Needs<'a> {
     is_written: &'a dyn Fn(u32) -> bool,
     /// Whether the code is that of a constructor, and whether that of a static one
     constructor: Option<bool>,
+    /// Whether a method of the type is used which is added now
+    uses_method: bool,
+    /// Whether the member which is added now belongs to an object of another class
+    is_foreign: bool,
     found: HashSet<Member>,
     /// Assemblies whose internal members are used by others
     friends: BTreeSet<(u32, u32)>,
@@ -62,14 +66,38 @@ pub fn widen(access: u16) -> u16 {
     }
 }
 
+/// Whether an object has another class than the code around it, which has access to the protected members of its own class only
+fn is_foreign(context: &Context, target: &Expr, owner: TypeId) -> bool {
+    if matches!(target, Expr::This | Expr::Base | Expr::Receiver) {
+        return false;
+    }
+    let code = context.code;
+    let of = context.type_of(target);
+    let Some(of) = code.definition(context.value_of_reference(&of)) else { return false };
+    let mut around = code.definition(&context.owner);
+    while let Some(own) = around {
+        if own == owner {
+            return false;
+        }
+        let mut current = Some(of);
+        while let Some(next) = current {
+            if next == own {
+                return false;
+            }
+            current = code.get(next).parent.as_ref().and_then(|p| code.definition(p));
+        }
+        around = code.get(own).declaring;
+    }
+    true
+}
+
 impl<'a> Needs<'a> {
     pub fn new(code: &'a Code, is_written: &'a dyn Fn(u32) -> bool) -> Self {
-        Self { code, is_written, constructor: None, found: HashSet::new(), friends: BTreeSet::new() }
+        Self { code, is_written, constructor: None, uses_method: false, is_foreign: false, found: HashSet::new(), friends: BTreeSet::new() }
     }
 
     /// Looks for members which the code of a type cannot use yet.
     pub fn add(&mut self, owner: TypeId, bodies: &TypeBodies) {
-        let context = Context { code: self.code, owner: Type::Class(owner), variables: Vec::new(), parameters: 0 };
         let methods = &self.code.get(owner).methods;
         let constructor = |index: &u32| match &*methods[*index as usize].name {
             ".ctor" => Some(false),
@@ -79,6 +107,7 @@ impl<'a> Needs<'a> {
         let own = bodies.methods.iter().map(|(index, body)| (constructor(index), body));
         for (constructor, body) in own.chain(bodies.fields.values().map(|body| (None, body))) {
             self.constructor = constructor;
+            let context = Context { code: self.code, owner: Type::Class(owner), variables: body.variables.clone(), parameters: 0 };
             // Variables which are not used anymore can still have a type of the compiler.
             let mut used = HashSet::new();
             visit_block(&body.block, &mut |value| {
@@ -101,18 +130,26 @@ impl<'a> Needs<'a> {
 
     fn add_expression(&mut self, context: &Context, value: &Expr) {
         match value {
-            Expr::Field(_, field) => {
+            Expr::Field(target, field) => {
                 self.add_type(context, &field.owner);
                 if let Some((owner, index)) = field.id {
+                    self.is_foreign = target.as_deref().is_some_and(|t| is_foreign(context, t, owner));
                     self.add_field(context, owner, index);
+                    self.is_foreign = false;
                 }
             }
             Expr::Call(_, method, _) | Expr::Property(_, method, _) | Expr::New(method, ..) | Expr::Delegate(_, _, method) => {
+                self.uses_method = true;
                 self.add_type(context, &method.owner);
+                self.uses_method = false;
                 method.arguments.iter().for_each(|a| self.add_type(context, a));
                 if let Some(id) = method.id {
+                    if let Expr::Call(Some(target), ..) | Expr::Property(Some(target), ..) | Expr::Delegate(_, Some(target), _) = value {
+                        self.is_foreign = is_foreign(context, target, id.owner);
+                    }
                     self.add_method(context, id);
                 }
+                self.is_foreign = false;
                 if let Expr::Call(_, _, arguments) | Expr::New(_, arguments, _) = value {
                     self.add_changed_arguments(context, method, arguments);
                 }
@@ -200,9 +237,60 @@ impl<'a> Needs<'a> {
         }
     }
 
+    /// All methods which must have the same modifier as a virtual method. Nothing if some of them cannot be changed.
+    fn overrides(&self, id: MethodId) -> Option<Vec<MethodId>> {
+        let code = self.code;
+        let definition = code.get(id.owner);
+        let method = &definition.methods[id.index as usize];
+        let find = |of: TypeId| {
+            let is_same = |m: &Method| {
+                m.name == method.name
+                    && m.flags & method_flags::VIRTUAL != 0
+                    && m.parameters.len() == method.parameters.len()
+                    && m.parameters.iter().zip(&method.parameters).all(|(a, b)| a.parameter_type == b.parameter_type)
+            };
+            code.get(of).methods.iter().position(is_same).map(|index| MethodId { owner: of, index: index as u32 })
+        };
+        let parent = |of: TypeId| code.get(of).parent.as_ref().and_then(|p| code.definition(p));
+        let mut root = id.owner;
+        let mut current = parent(root);
+        while let Some(of) = current {
+            if find(of).is_some() {
+                root = of;
+            }
+            current = parent(of);
+        }
+        let mut result = Vec::new();
+        for of in 0..code.types.len() as TypeId {
+            let mut current = Some(of);
+            while let Some(next) = current.filter(|c| *c != root) {
+                current = parent(next);
+            }
+            if current == Some(root)
+                && let Some(found) = find(of)
+            {
+                if code.get(of).assembly != definition.assembly {
+                    return None;
+                }
+                result.push(found);
+            }
+        }
+        Some(result)
+    }
+
     fn add_method(&mut self, context: &Context, id: MethodId) {
         let Some(method) = self.code.get(id.owner).methods.get(id.index as usize) else { return };
-        // Methods which replace others must have the same modifier as these.
+        let is_named = !method.name.contains(['<', '|', '.']);
+        if method.flags & method_flags::VIRTUAL != 0 && is_named {
+            // Methods which replace others must have the same modifier as these.
+            if !self.found.contains(&Member::Method(id)) && self.add_member(context, Member::Method(id), id.owner, method.flags) {
+                match self.overrides(id) {
+                    Some(all) => self.found.extend(all.into_iter().map(Member::Method)),
+                    None => drop(self.found.remove(&Member::Method(id))),
+                }
+            }
+            return;
+        }
         let is_fixed = method.flags & method_flags::VIRTUAL != 0 || method.name.contains(['<', '|']) || &*method.name == ".cctor";
         if !is_fixed && self.add_member(context, Member::Method(id), id.owner, method.flags) {
             self.widen_types(&method.return_type);
@@ -213,12 +301,18 @@ impl<'a> Needs<'a> {
     /// Adds a member if it is not accessible. The result says if it is new.
     fn add_member(&mut self, context: &Context, member: Member, owner: TypeId, flags: u16) -> bool {
         let assembly = self.code.get(owner).assembly;
-        if !(self.is_written)(assembly) || is_accessible(context, owner, flags) {
+        // Protected members are only accessible in objects of the own class.
+        let is_protected = matches!(u32::from(flags & 7), 2 | 4) || u32::from(flags & 7) == 5 && !self.is_same_assembly(context, assembly);
+        if !(self.is_written)(assembly) || is_accessible(context, owner, flags) && !(self.is_foreign && is_protected) {
             return false;
         }
         self.add_friend(context, assembly);
         // Internal members of another assembly do not need another modifier.
         widen(flags & 7) != flags & 7 && self.found.insert(member)
+    }
+
+    fn is_same_assembly(&self, context: &Context, assembly: u32) -> bool {
+        context.code.definition(&context.owner).is_some_and(|id| self.code.get(id).assembly == assembly)
     }
 
     fn add_friend(&mut self, context: &Context, assembly: u32) {
@@ -242,11 +336,10 @@ impl<'a> Needs<'a> {
 
     fn add_generated(&mut self, id: TypeId) {
         let definition = self.code.get(id);
-        if definition.declaring.is_some()
-            && is_generated(definition)
-            && !definition.name.ends_with("e__FixedBuffer")
-            && (self.is_written)(definition.assembly)
-        {
+        // Tables of numbers belong to `<PrivateImplementationDetails>`, but C# has no way to write them.
+        let is_usable = definition.declaring.is_some_and(|d| !self.code.get(d).name.starts_with("<PrivateImpl"))
+            || definition.declaring.is_none() && definition.name.starts_with("<PrivateImpl") && self.uses_method;
+        if is_usable && is_generated(definition) && !definition.name.ends_with("e__FixedBuffer") && (self.is_written)(definition.assembly) {
             self.found.insert(Member::Generated(id));
         }
     }
@@ -335,6 +428,14 @@ impl AllNeeds {
         let members = state.members.get(&file).cloned().unwrap_or_default();
         state.written.insert(file, members.len());
         members
+    }
+
+    /// Types of the compiler which need their own file
+    pub fn new_files(&self, code: &Code) -> Vec<TypeId> {
+        let Ok(state) = self.state.lock() else { return Vec::new() };
+        let is_new = |id: &TypeId| code.get(*id).declaring.is_none() && !state.written.contains_key(id);
+        let members = state.members.values().flatten();
+        members.filter_map(|m| if let Member::Generated(id) = m { Some(*id) } else { None }).filter(is_new).collect()
     }
 
     /// The files which are not right anymore

@@ -302,6 +302,73 @@ fn other_methods(context: &Context, method: &MethodRef, arguments: &[Expr], type
     result
 }
 
+/// Whether a value is the structure of the method itself, maybe as an object
+fn is_this(value: &Expr) -> bool {
+    match value {
+        Expr::This => true,
+        Expr::Cast(_, inner) | Expr::Dereference(inner, _) | Expr::AddressOf(inner) => is_this(inner),
+        _ => false,
+    }
+}
+
+/// C# prefers methods of the class of an object to those of its parents, even if their parameters fit worse. It only calls
+/// a method of a parent like `JContainer.Add(object)` for an object which is known as such.
+fn use_owner(context: &Context, target: &mut Expr, method: &MethodRef, arguments: &[Expr]) {
+    let code = context.code;
+    let Some(id) = method.id else { return };
+    let definition = &code.get(id.owner).methods[id.index as usize];
+    if matches!(target, Expr::Base | Expr::Receiver) || &*method.name == ".ctor" {
+        return;
+    }
+    // `base.GetHashCode()` in a structure
+    let is_general = ["Object", "ValueType", "Enum"].iter().any(|name| code.is(&method.owner, "System", name));
+    if is_general && code.is_value_type(&context.owner) && is_this(target) {
+        *target = Expr::Base;
+        return;
+    }
+    let is_own = *target == Expr::This && definition.flags & method_flags::VIRTUAL == 0 && code.get(id.owner).kind != Kind::Interface;
+    if !is_own && definition.flags & method_flags::ACCESS != method_flags::PUBLIC {
+        return;
+    }
+    let of = context.type_of(target);
+    let of = context.value_of_reference(&of).clone();
+    if code.is_value_type(&of) || code.definition(&of).is_none_or(|owner| owner == id.owner) {
+        return;
+    }
+    let types: Vec<Type> = arguments.iter().map(|a| context.type_of(a)).collect();
+    let is_interface = |of: &Type| code.definition(of).is_some_and(|id| code.get(id).kind == Kind::Interface);
+    let mut next = vec![of];
+    for _ in 0..30 {
+        let Some(of) = next.pop() else { return };
+        let Some(owner) = code.definition(&of).filter(|&owner| owner != id.owner) else { continue };
+        let definition = code.get(owner);
+        let is_hiding = |other: &Method| {
+            let is_override = other.flags & method_flags::VIRTUAL != 0 && other.flags & method_flags::NEW_SLOT == 0;
+            other.name == method.name
+                && !is_override
+                && other.parameters.len() == arguments.len()
+                && other.generic_parameters.len() == method.arguments.len()
+                && other.parameters.iter().zip(arguments).zip(&types).all(|((parameter, value), from)| {
+                    match (&parameter.parameter_type.substitute(of.arguments(), &method.arguments), from) {
+                        (Type::Reference(a), Type::Reference(b)) => a == b,
+                        (Type::Reference(_), _) => false,
+                        (to, from) => converts(context, Some(value), context.value_of_reference(from), to),
+                    }
+                })
+        };
+        if definition.methods.iter().any(is_hiding) {
+            let inner = std::mem::replace(target, Expr::NULL);
+            *target = if is_own { Expr::Base } else { Expr::Cast(method.owner.clone(), Box::new(inner)) };
+            return;
+        }
+        if is_interface(&of) {
+            next.extend(definition.interfaces.iter().map(|i| i.substitute(of.arguments(), &[])));
+        } else {
+            next.extend(code.parent(&of));
+        }
+    }
+}
+
 /// Changes a call so that C# calls the same method.
 fn call(context: &Context, value: &mut Expr) {
     // Methods of an interface can be hidden by those of the class.
@@ -324,6 +391,9 @@ fn call(context: &Context, value: &mut Expr) {
             let inner = std::mem::replace(&mut **target, Expr::NULL);
             **target = Expr::Cast(method.owner.clone(), Box::new(inner));
         }
+    }
+    if let Expr::Call(Some(target), method, arguments) = value {
+        use_owner(context, target, method, arguments);
     }
     let (method, arguments) = match value {
         Expr::Call(_, method, arguments) | Expr::New(method, arguments, _) => (method, arguments),
@@ -380,7 +450,7 @@ pub fn overload(context: &Context, method: &Arc<MethodRef>, arguments: &mut [Exp
         }
     }
     for (((argument, from), to), is_needed) in arguments.iter_mut().zip(&types).zip(&method.parameters).zip(needed) {
-        let is_known = !is_open(to) && !matches!(to, Type::Reference(_) | Type::Pointer(_));
+        let is_known = !matches!(to, Type::Reference(_) | Type::Pointer(_) | Type::MethodParameter(_));
         if is_needed
             && is_known
             && !is_exact(argument, from, to)
@@ -592,4 +662,74 @@ pub fn is_unsafe(context: &Context, body: &MethodBody) -> bool {
         call.arguments.iter().for_each(|a| visit_expression(a, &mut visit));
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::il::definition_ref;
+
+    const PUBLIC: u16 = 6;
+    const PROTECTED: u16 = 4;
+
+    fn method(name: &str, flags: u16, parameter: Option<Type>) -> Method {
+        let create = |parameter_type| Parameter { name: "value".into(), flags: 0, parameter_type, default: None, attributes: Vec::new() };
+        Method {
+            name: name.into(),
+            flags,
+            implementation: 0,
+            return_type: Type::VOID,
+            parameters: parameter.map_or_else(Vec::new, |p| vec![create(p)]),
+            generic_parameters: Vec::new(),
+            attributes: Vec::new(),
+            return_attributes: Vec::new(),
+            overrides: Vec::new(),
+            import: None,
+            body: Default::default(),
+        }
+    }
+
+    /// The target of `this.method(value)` after the change
+    fn target(code: &Code, owner: u32, method: (u32, u32), value: Expr) -> Expr {
+        let context = Context { code, owner: Type::Class(owner), variables: Vec::new(), parameters: 0 };
+        let id = MethodId { owner: method.0, index: method.1 };
+        let method = definition_ref(code, Type::Class(method.0), id, Vec::new());
+        let arguments = if method.parameters.is_empty() { Vec::new() } else { vec![value] };
+        let mut call = Expr::Call(Some(Box::new(Expr::This)), Arc::new(method), arguments);
+        super::call(&context, &mut call);
+        let Expr::Call(Some(target), ..) = call else { panic!("the call is gone") };
+        *target
+    }
+
+    #[test]
+    fn methods_of_parents_are_not_replaced_by_own_ones() {
+        let mut code = Code::default();
+        let virtual_flags = method_flags::VIRTUAL | method_flags::NEW_SLOT;
+        let parent = vec![
+            method("Add", PUBLIC | virtual_flags, Some(Type::OBJECT)),
+            method("Enter", PROTECTED, Some(Type::OBJECT)),
+            method("Leave", PUBLIC, Some(Type::OBJECT)),
+        ];
+        let own = vec![method("Add", PUBLIC, Some(Type::STRING)), method("Enter", PUBLIC, Some(Type::STRING))];
+        code.types.push(TypeDef { name: "Container".into(), methods: parent, ..Default::default() });
+        code.types.push(TypeDef { name: "Array".into(), parent: Some(Type::Class(0)), methods: own, ..Default::default() });
+        let text = || Expr::Constant(Constant::String("a".into()));
+        // The method can be overridden, so the object decides which one is called.
+        assert_eq!(target(&code, 1, (0, 0), text()), Expr::Cast(Type::Class(0), Box::new(Expr::This)));
+        assert_eq!(target(&code, 1, (0, 1), text()), Expr::Base);
+        // Nothing else has the name, or the value does not fit.
+        assert_eq!(target(&code, 1, (0, 2), text()), Expr::This);
+        assert_eq!(target(&code, 1, (0, 0), Expr::Default(Type::OBJECT)), Expr::This);
+        assert_eq!(target(&code, 1, (1, 0), text()), Expr::This);
+    }
+
+    #[test]
+    fn structures_call_the_general_methods() {
+        let mut code = Code::default();
+        let own = vec![method("GetHashCode", PUBLIC | method_flags::VIRTUAL, None)];
+        code.types.push(TypeDef { namespace: "System".into(), name: "ValueType".into(), methods: own.clone(), ..Default::default() });
+        code.types.push(TypeDef { name: "Offset".into(), kind: Kind::Struct, methods: own, ..Default::default() });
+        assert_eq!(target(&code, 1, (0, 0), Expr::NULL), Expr::Base);
+        assert_eq!(target(&code, 1, (1, 0), Expr::NULL), Expr::This);
+    }
 }

@@ -361,6 +361,47 @@ fn can_be_named(context: &Context, of: &Type) -> bool {
     }
 }
 
+/// The type which code can use for objects of a type of the engine: itself or the first parent which has a public name
+fn visible(context: &Context, of: &Type) -> Type {
+    if can_be_named(context, of) {
+        return of.clone();
+    }
+    match of {
+        Type::Array(inner) if !context.code.is_value_type(inner) => return Type::Array(Arc::new(visible(context, inner))),
+        Type::Reference(inner) => return Type::Reference(Arc::new(visible(context, inner))),
+        Type::Pointer(_) => return Type::Pointer(Arc::new(Type::VOID)),
+        _ => {}
+    }
+    let mut current = context.code.parent(of);
+    while let Some(parent) = current {
+        if can_be_named(context, &parent) && !context.code.is(&parent, "System", "ValueType") {
+            return parent;
+        }
+        current = context.code.parent(&parent);
+    }
+    Type::OBJECT
+}
+
+/// `typeof(T)`, or a search by name for types which code cannot use
+fn type_value(context: &Context, of: &Type) -> Option<Expr> {
+    if can_be_named(context, of) {
+        return Some(Expr::TypeOf(of.clone()));
+    }
+    let Type::Class(id) = of else { return None };
+    let mut definition = context.code.get(*id);
+    let assembly = &context.code.assemblies[definition.assembly as usize].name;
+    let mut name = definition.name.to_string();
+    while let Some(outer) = definition.declaring {
+        definition = context.code.get(outer);
+        name = format!("{}+{name}", definition.name);
+    }
+    if !definition.namespace.is_empty() {
+        name = format!("{}.{name}", definition.namespace);
+    }
+    let find = helper("Find", Vec::new(), vec![Type::STRING], context.system_type("Type"));
+    Some(Expr::Call(None, find, vec![text(&format!("{name}, {assembly}"))]))
+}
+
 fn text(name: &str) -> Expr {
     Expr::Constant(Constant::String(name.into()))
 }
@@ -373,13 +414,14 @@ fn helper(name: &str, arguments: Vec<Type>, parameters: Vec<Type>, result: Type)
 
 /// `HiddenMember.Get<T>(object, "name")`
 fn get(context: &Context, object: &Option<Box<Expr>>, field: &FieldRef) -> Option<Expr> {
-    let of = &field.field_type;
-    if !can_be_object(context, of) || !can_be_named(context, of) {
+    if !can_be_object(context, &field.field_type) {
         return None;
     }
+    let of = visible(context, &field.field_type);
     let target = match object {
+        Some(object) if **object == Expr::Receiver => return None,
         Some(object) if can_be_object(context, &field.owner) => (**object).clone(),
-        None if can_be_named(context, &field.owner) => Expr::TypeOf(field.owner.clone()),
+        None => type_value(context, &field.owner)?,
         _ => return None,
     };
     let get = helper("Get", vec![of.clone()], vec![Type::OBJECT, Type::STRING], of.clone());
@@ -389,16 +431,17 @@ fn get(context: &Context, object: &Option<Box<Expr>>, field: &FieldRef) -> Optio
 /// `HiddenMember.Set(ref object, "name", value)`
 fn set(context: &Context, object: Option<&Expr>, owner: &Type, name: &str, value: Expr) -> Option<Expr> {
     let of = context.type_of(&value);
-    if !can_be_object(context, &of) || !can_be_object(context, owner) {
+    if !can_be_object(context, &of) || !can_be_object(context, owner) || object == Some(&Expr::Receiver) {
         return None;
     }
+    // The value of a new field is that of `default`.
+    let value = if matches!(value, Expr::Default(_)) && !can_be_named(context, &of) { Expr::NULL } else { value };
     let (target, to) = match object {
         Some(object) if context.code.is_value_type(owner) => {
             (Expr::AddressOf(Box::new(object.clone())), Type::Reference(Arc::new(owner.clone())))
         }
         Some(object) => (object.clone(), Type::OBJECT),
-        None if can_be_named(context, owner) => (Expr::TypeOf(owner.clone()), Type::OBJECT),
-        None => return None,
+        None => (type_value(context, owner)?, Type::OBJECT),
     };
     let set = helper("Set", Vec::new(), vec![to, Type::STRING, Type::OBJECT], Type::VOID);
     Some(Expr::Call(None, set, vec![target, text(name), value]))
@@ -535,6 +578,10 @@ fn property_name(name: &str) -> &str {
 fn public_property(context: &Context, object: &Expr, field: &FieldRef) -> Option<Expr> {
     let id = context.code.definition(&field.owner)?;
     let class = &*context.code.get(id).name;
+    if class == "Nullable`1" && &*field.name == "value" {
+        let method = method(field.owner.clone(), "GetValueOrDefault", Vec::new(), field.field_type.clone(), false);
+        return Some(Expr::Call(Some(Box::new(object.clone())), method, Vec::new()));
+    }
     let name = PROPERTIES.iter().find(|p| p.0 == class && p.1 == &*field.name)?.2;
     Some(property(object.clone(), &field.owner, name, field.field_type.clone()))
 }
@@ -550,6 +597,27 @@ fn restore_call(context: &Context, value: &mut Expr) {
             *method = Arc::new(public);
             return;
         }
+        ("Matrix4x4", "Internal_Inverse3DAffine" | "Internal_Transpose" | "Internal_Inverse") => {
+            let mut public = (**method).clone();
+            (public.name, public.id) = (public.name["Internal_".len()..].into(), None);
+            // The public methods get the matrix itself.
+            if let (Some(Type::Reference(inner)), Some(first)) = (public.parameters.first().cloned(), arguments.first_mut()) {
+                public.parameters[0] = (*inner).clone();
+                if let Expr::AddressOf(matrix) = first {
+                    *first = take(matrix);
+                }
+            }
+            *method = Arc::new(public);
+            return;
+        }
+        ("Decimal", "Abs") => {
+            if let [Expr::AddressOf(number)] = arguments.as_mut_slice() {
+                let of = method.owner.clone();
+                *arguments = vec![take(number)];
+                *method = self::method(context.system_type("Math"), "Abs", vec![of.clone()], of, true);
+            }
+            return;
+        }
         ("GCHandle", "GetTarget") => {
             if let [Expr::Cast(_, handle)] = arguments.as_mut_slice() {
                 let handle = take(handle);
@@ -560,8 +628,23 @@ fn restore_call(context: &Context, value: &mut Expr) {
         _ => {}
     }
     let definition = &code.get(id.owner).methods[id.index as usize];
-    if is_accessible(context, id.owner, definition.flags) || &*method.name == ".ctor" || !method.arguments.is_empty() {
+    let has_name = can_be_named(context, &method.owner);
+    if has_name && is_accessible(context, id.owner, definition.flags) || &*method.name == ".ctor" || !method.arguments.is_empty() {
         return;
+    }
+    if target.as_deref() == Some(&Expr::Receiver) {
+        return;
+    }
+    if !has_name && definition.flags & method_flags::VIRTUAL != 0 {
+        // The public parent has the same method.
+        let parent = visible(context, &method.owner);
+        if let Some(owner) = code.definition(&parent)
+            && let Some(index) =
+                code.get(owner).methods.iter().position(|m| m.name == method.name && m.parameters.len() == definition.parameters.len())
+        {
+            *method = Arc::new(crate::il::definition_ref(code, parent, MethodId { owner, index: index as u32 }, Vec::new()));
+            return;
+        }
     }
     let is_simple = |of: &Type| can_be_object(context, of);
     // The value is enough for `in`.
@@ -569,12 +652,12 @@ fn restore_call(context: &Context, value: &mut Expr) {
         Type::Reference(inner) => {
             is_simple(inner)
                 && definition.parameters.get(index).is_some_and(|p| ReferenceKind::new(p.flags) == ReferenceKind::In)
-                && matches!(arguments.get(index), Some(Expr::AddressOf(_)))
+                && !matches!(arguments.get(index), Some(Expr::Unknown(..)) | None)
         }
         _ => is_simple(of),
     };
     let is_possible = method.parameters.iter().enumerate().all(is_value)
-        && (method.result == Type::VOID || is_simple(&method.result) && can_be_named(context, &method.result))
+        && (method.result == Type::VOID || is_simple(&method.result))
         && is_simple(&method.owner);
     if !is_possible {
         return;
@@ -584,10 +667,12 @@ fn restore_call(context: &Context, value: &mut Expr) {
             Expr::AddressOf(inner) => *inner,
             other => other,
         },
-        None if can_be_named(context, &method.owner) => Expr::TypeOf(method.owner.clone()),
-        None => return,
+        None => match type_value(context, &method.owner) {
+            Some(value) => value,
+            None => return,
+        },
     };
-    let of = if method.result == Type::VOID { Type::OBJECT } else { method.result.clone() };
+    let of = if method.result == Type::VOID { Type::OBJECT } else { visible(context, &method.result) };
     let mut parameters = vec![Type::OBJECT, Type::STRING];
     parameters.resize(2 + arguments.len(), Type::OBJECT);
     let mut all = vec![target, text(&method.name)];
@@ -613,19 +698,161 @@ fn restore_exceptions(context: &Context, block: &mut Block) {
     };
     transform_lists(block, &mut |list| {
         for statement in list {
-            if let Stmt::Expr(Expr::Call(None, method, _)) = statement
-                && let Some(new) = exception(method)
-            {
+            let Stmt::Expr(Expr::Call(None, method, _)) = statement else { continue };
+            if let Some(new) = exception(method) {
                 *statement = Stmt::Throw(Some(new));
+            } else if &*method.name == "ThrowMinMaxException" && code.is(&method.owner, "System", "Math") {
+                let new = self::method(context.system_type("ArgumentException"), ".ctor", Vec::new(), Type::VOID, false);
+                *statement = Stmt::Throw(Some(Expr::New(new, Vec::new(), Vec::new())));
             }
         }
     });
 }
 
+/// `object?.Hidden()` as `if (object != null)`, because the object is an argument of the helper
+fn separate_conditions(context: &Context, block: &mut Block) {
+    let is_hidden = |method: &MethodRef| {
+        method.id.is_some_and(|id| {
+            is_engine(context.code, id.owner)
+                && !is_accessible(context, id.owner, context.code.get(id.owner).methods[id.index as usize].flags)
+        })
+    };
+    transform_lists(block, &mut |list| {
+        for statement in list {
+            let Stmt::Expr(Expr::NullConditional(object, inner)) = statement else { continue };
+            if !is_pure(object)
+                || !matches!(&**inner, Expr::Call(Some(target), method, _) if **target == Expr::Receiver && is_hidden(method))
+            {
+                continue;
+            }
+            let (object, mut inner) = (take(object), take(inner));
+            if let Expr::Call(Some(target), ..) = &mut inner {
+                **target = object.clone();
+            }
+            let condition = Expr::Binary(BinaryOp::NotEqual, Box::new(object), Box::new(Expr::NULL));
+            *statement = Stmt::If(condition, vec![Stmt::Expr(inner)], Vec::new());
+        }
+    });
+}
+
+/// The two fields of a `Nullable` which get their values one after the other
+fn join_nullables(context: &Context, block: &mut Block) {
+    /// The place, whether this is `hasValue`, and the value
+    fn part<'e>(context: &Context, statement: &'e Stmt) -> Option<(&'e Expr, bool, &'e Expr)> {
+        let Stmt::Expr(Expr::Assign(None, target, value)) = statement else { return None };
+        let Expr::Field(Some(object), field) = &**target else { return None };
+        let is_flag = matches!(&*field.name, "hasValue" | "has_value");
+        (context.code.is(&field.owner, "System", "Nullable`1") && (is_flag || &*field.name == "value")).then_some((object, is_flag, value))
+    }
+    transform_lists(block, &mut |list| {
+        let mut index = 0;
+        while index < list.len() {
+            let Some((place, is_flag, value)) = part(context, &list[index]) else {
+                index += 1;
+                continue;
+            };
+            let next = list.get(index + 1).and_then(|s| part(context, s)).filter(|n| n.0 == place && n.1 != is_flag);
+            let (flag, number) = match (is_flag, next) {
+                (true, next) => (Some(value), next.map(|n| n.2)),
+                (false, next) => (next.map(|n| n.2), Some(value)),
+            };
+            let count = 1 + usize::from(next.is_some());
+            let new = match (flag, number) {
+                (Some(Expr::Constant(Constant::Bool(false))), _) => Expr::NULL,
+                (None | Some(Expr::Constant(Constant::Bool(true))), Some(number)) => number.clone(),
+                _ => {
+                    index += 1;
+                    continue;
+                }
+            };
+            let place = match place {
+                Expr::AddressOf(inner) => (**inner).clone(),
+                other => other.clone(),
+            };
+            list.splice(index..index + count, [Stmt::Expr(Expr::Assign(None, Box::new(place), Box::new(new)))]);
+            index += 1;
+        }
+    });
+}
+
+/// `span._pointer._value` and the lists which have no elements
+fn restore_values(context: &Context, value: &mut Expr) {
+    let code = context.code;
+    fn class<'c>(code: &'c Code, of: &'c Type) -> &'c str {
+        code.name_of(of).map_or("", |(_, name)| name)
+    }
+    if let Expr::Field(Some(reference), field) = value
+        && matches!(&*field.name, "_value" | "value")
+        && let Expr::Field(Some(span), pointer) = &mut **reference
+        && matches!(&*pointer.name, "_pointer" | "_reference")
+        && matches!(class(code, &pointer.owner), "Span`1" | "ReadOnlySpan`1")
+        && let [of] = pointer.owner.arguments()
+    {
+        let of = of.clone();
+        let marshal = missing("mscorlib", "System.Runtime.InteropServices", "MemoryMarshal");
+        let place = Type::Reference(Arc::new(of.clone()));
+        let first = method(marshal, "GetReference", vec![pointer.owner.clone()], place.clone(), true);
+        let mut first = Expr::AddressOf(Box::new(Expr::Call(None, first, vec![take(span)])));
+        let utility = |name: &str, parameter: Type, result: Type, arguments: Vec<Type>| {
+            let owner = missing("UnityEngine.CoreModule", "Unity.Collections.LowLevel.Unsafe", "UnsafeUtility");
+            let found = (*method(owner, name, vec![parameter], result, true)).clone();
+            Arc::new(MethodRef { arguments, is_inferred: false, ..found })
+        };
+        let (mut of, mut place) = (of, place);
+        if matches!(of, Type::TypeParameter(_) | Type::MethodParameter(_)) {
+            // The other method only takes structures.
+            let byte = Type::Primitive(Primitive::U8);
+            let result = Type::Reference(Arc::new(byte.clone()));
+            let call = Expr::Call(None, utility("As", place, result.clone(), vec![of, byte.clone()]), vec![first]);
+            (first, of, place) = (Expr::AddressOf(Box::new(call)), byte, result);
+        }
+        let address = utility("AddressOf", place, Type::Pointer(Arc::new(Type::VOID)), vec![of]);
+        *value = Expr::Cast(Type::Primitive(Primitive::I64), Box::new(Expr::Call(None, address, vec![first])));
+        return;
+    }
+    // The editor checks this memory, so the constructor has another parameter there.
+    if let Expr::New(method, arguments, members) = value
+        && native_array(code, &method.owner) == Some(NativeArray::ReadOnly)
+        && arguments.len() == 2
+        && members.is_empty()
+        && let [of] = method.owner.arguments()
+    {
+        let read_only = method.owner.clone();
+        let Some(id) = code.definition(&read_only).and_then(|id| code.get(id).declaring) else { return };
+        let array = Type::Generic(Arc::new((Type::Class(id), vec![of.clone()])));
+        let allocator = missing("UnityEngine.CoreModule", "Unity.Collections", "Allocator");
+        let owner = missing("UnityEngine.CoreModule", "Unity.Collections.LowLevel.Unsafe", "NativeArrayUnsafeUtility");
+        let parameters = vec![Type::Pointer(Arc::new(Type::VOID)), INT, allocator.clone()];
+        let convert = (*self::method(owner, "ConvertExistingDataToNativeArray", parameters, array.clone(), true)).clone();
+        let convert = MethodRef { arguments: vec![of.clone()], is_inferred: false, ..convert };
+        let mut arguments = std::mem::take(arguments);
+        let none = FieldRef { owner: allocator.clone(), name: "None".into(), id: None, field_type: allocator, is_static: true };
+        arguments.push(Expr::Field(None, Arc::new(none)));
+        let new = Expr::Call(None, Arc::new(convert), arguments);
+        *value = Expr::Call(Some(Box::new(new)), self::method(array, "AsReadOnly", Vec::new(), read_only, false), Vec::new());
+        return;
+    }
+    if let Expr::Field(None, field) = value
+        && class(code, &field.owner) == "EmptyEnumerable`1"
+        && let [of] = field.owner.arguments()
+    {
+        let result = field.field_type.clone();
+        let mut empty = (*method(missing("System.Core", "System.Linq", "Enumerable"), "Empty", Vec::new(), result, true)).clone();
+        (empty.arguments, empty.is_inferred) = (vec![of.clone()], false);
+        *value = Expr::Call(None, Arc::new(empty), Vec::new());
+    }
+}
+
 /// Everything else which only the engine can use
 pub fn hide_members(context: &mut Context, block: &mut Block) {
     restore_exceptions(context, block);
+    join_nullables(context, block);
+    separate_conditions(context, block);
     separate_members(context, block);
+    for index in context.parameters..context.variables.len() {
+        let of = visible(context, &context.variables[index].var_type);
+        context.variables[index].var_type = of;
+    }
     let context = &*context;
     transform_block(block, &mut |value| {
         if let Expr::Field(Some(object), field) = value
@@ -633,6 +860,17 @@ pub fn hide_members(context: &mut Context, block: &mut Block) {
             && is_fixed_buffer(context.code, &field.owner)
         {
             *value = Expr::Element(Box::new(take(object)), vec![Expr::int(0)]);
+        }
+        restore_values(context, value);
+        // `buffer = new Buffer { FixedElementField = x }`
+        if let Expr::Assign(None, target, new) = value
+            && let Expr::New(method, _, members) = &mut **new
+            && is_fixed_buffer(context.code, &method.owner)
+            && let [Initializer::Member(_, first)] = members.as_mut_slice()
+            && matches!(**target, Expr::Field(..))
+        {
+            let first = take(first);
+            *value = Expr::Assign(None, Box::new(Expr::Element(Box::new(take(target)), vec![Expr::int(0)])), Box::new(first));
         }
     });
     // The targets come first, because the fields in them are not read.
@@ -663,6 +901,11 @@ pub fn hide_members(context: &mut Context, block: &mut Block) {
                 *value = new;
             }
         }
+        if let Expr::Cast(of, _) | Expr::As(_, of) | Expr::Is(_, of, None) = value
+            && !matches!(of, Type::Pointer(_))
+        {
+            *of = visible(context, of);
+        }
     });
 }
 
@@ -678,6 +921,12 @@ using System.Reflection;
 public static class HiddenMember
 {
     private const BindingFlags All = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly;
+
+    /// <summary>A type which is not public, by its full name and assembly.</summary>
+    public static Type Find(string name)
+    {
+        return Type.GetType(name, true);
+    }
 
     /// <summary>The value of a field or property. The target is an object, or the type for static members.</summary>
     public static T Get<T>(object target, string name)

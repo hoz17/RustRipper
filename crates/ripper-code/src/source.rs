@@ -233,7 +233,10 @@ impl<'a> TypeWriter<'a> {
             self.writer.scope.write_attribute(&mut self.writer.text, &attribute.attribute_type);
             if !attribute.arguments.is_empty() || !attribute.named.is_empty() {
                 self.add("(");
-                for (index, argument) in attribute.arguments.iter().enumerate() {
+                // Unity can compile code which uses members of the engine by old names, but not if this is an error.
+                let is_obsolete = self.code.name_of(&attribute.attribute_type).is_some_and(|(_, name)| name == "ObsoleteAttribute");
+                let count = if is_obsolete { 1 } else { attribute.arguments.len() };
+                for (index, argument) in attribute.arguments.iter().take(count).enumerate() {
                     if index > 0 {
                         self.add(", ");
                     }
@@ -502,7 +505,8 @@ impl<'a> TypeWriter<'a> {
 
     fn is_hidden_field(&self, definition: &TypeDef, field: &Field) -> bool {
         // The parameters of primary constructors are fields like `<name>P`.
-        is_generated_name(&field.name) && !field.name.ends_with(">P") && !is_generated(definition)
+        definition.name.starts_with("<PrivateImpl")
+            || is_generated_name(&field.name) && !field.name.ends_with(">P") && !is_generated(definition)
             || has_attribute(self.code, &field.attributes, "CompilerGeneratedAttribute")
                 && definition.events.iter().any(|e| e.name == field.name)
             || definition.events.iter().any(|e| e.name == field.name && e.event_type == field.field_type)
@@ -516,7 +520,8 @@ impl<'a> TypeWriter<'a> {
                 let count = definition.methods.iter().filter(|m| &*m.name == ".ctor").count();
                 let is_empty =
                     body.is_none_or(|b| b.block.is_empty() && b.constructor_call.as_ref().is_none_or(|c| c.arguments.is_empty()));
-                let is_empty = is_empty && (body.is_some() || self.missing_arguments(definition).is_none());
+                let has_call = body.is_some_and(|b| b.constructor_call.is_some());
+                let is_empty = is_empty && (has_call || self.missing_arguments(definition).is_none());
                 let usual = if definition.flags & type_flags::ABSTRACT != 0 { 4 } else { 6 };
                 count == 1 && is_empty && access(method.flags) == usual
             }
@@ -595,6 +600,10 @@ impl<'a> TypeWriter<'a> {
     }
 
     fn method_access(&self, definition: &TypeDef, method: &Method) -> u16 {
+        // The compiler does not write down that this method belongs to an interface.
+        if is_generated(definition) && matches!(&*method.name, "MoveNext" | "SetStateMachine") {
+            return method_flags::PUBLIC;
+        }
         let index = definition.methods.iter().position(|m| std::ptr::eq(m, method));
         let id = self.writer.scope.types.last().zip(index).map(|(owner, index)| MethodId { owner: *owner, index: index as u32 });
         match id {
@@ -833,9 +842,6 @@ impl<'a> TypeWriter<'a> {
             self.writer.arguments(&call.method, &call.arguments, 0);
             self.add(")");
             self.writer.variables.clear();
-            return;
-        }
-        if body.is_some() {
             return;
         }
         let Some(arguments) = self.missing_arguments(definition) else { return };

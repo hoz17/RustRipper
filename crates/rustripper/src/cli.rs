@@ -3,8 +3,8 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use ripper_code::repair::{Check, export_checked};
 use ripper_core::Progress;
-use ripper_core::export::export;
 use ripper_core::options::{Choice, ExportOptions, OpenOptions};
 
 const HELP: &str = "Shows and exports the content of Unity games.
@@ -29,9 +29,12 @@ Options for exporting:
     --meta yes|no                      Whether files get a .meta file for Unity
     --sprite-images yes|no             Also cuts sprites out as PNG files
     --mesh-models yes|no               Also writes meshes as OBJ files
+    --check yes|no                     Compiles the scripts with an installed Unity editor and turns code with errors
+                                       into comments, if all scripts are exported
+    --editor <folder>                  The Unity editor, if Unity Hub does not know it
 The first of the choices is used if an option is missing, but there are no additional images and models then.";
 
-const OPTIONS: [&str; 13] = [
+const OPTIONS: [&str; 15] = [
     "output",
     "only",
     "file",
@@ -45,6 +48,8 @@ const OPTIONS: [&str; 13] = [
     "meta",
     "sprite-images",
     "mesh-models",
+    "check",
+    "editor",
 ];
 
 struct Arguments {
@@ -110,7 +115,29 @@ impl Arguments {
             has_meta_files: self.is_wanted("meta", true)?,
             has_sprite_images: self.is_wanted("sprite-images", false)?,
             has_mesh_models: self.is_wanted("mesh-models", false)?,
+            checks_scripts: self.is_wanted("check", true)?,
+            editor: self.option("editor").map(PathBuf::from),
         })
+    }
+}
+
+fn print_check(check: &Check) {
+    match check {
+        Check::None => {}
+        Check::NoEditor => println!("The scripts were not compiled, because no Unity editor was found. --editor can name one."),
+        Check::Failed(error) => eprintln!("The scripts could not be compiled: {error}"),
+        Check::Done(outcome) => {
+            println!("The scripts were compiled with Unity {}: {} errors", outcome.version, outcome.found);
+            if outcome.found > 0 {
+                println!(
+                    "{} statements and {} methods became comments with \"Does not compile\", {} errors are left",
+                    outcome.statements,
+                    outcome.methods,
+                    outcome.left.len()
+                );
+            }
+            outcome.left.iter().for_each(|error| eprintln!("{error}"));
+        }
     }
 }
 
@@ -142,9 +169,10 @@ fn run(arguments: &Arguments) -> Result<(), String> {
             let folder = PathBuf::from(arguments.option("output").ok_or("--output is missing")?);
             let only = arguments.option("only").unwrap_or_default().to_lowercase();
             let files: Vec<usize> = (0..project.files.len()).filter(|&i| project.files[i].path.to_lowercase().contains(&only)).collect();
-            let report = export(&project, &files, &folder, &export_options, &progress).map_err(|e| e.to_string())?;
+            let (report, check) = export_checked(&project, &files, &folder, &export_options, &progress).map_err(|e| e.to_string())?;
             println!("{} files written to {}", report.written, folder.display());
             report.failed.iter().for_each(|(path, reason)| eprintln!("{path}: {reason}"));
+            print_check(&check);
         }
     }
     Ok(())

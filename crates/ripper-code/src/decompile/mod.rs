@@ -190,7 +190,7 @@ impl Decompiler {
             graph = machine;
             kind = Some(creation.kind);
         } else {
-            self.restore_calls(context, &mut graph);
+            self.restore_calls(context, &mut graph, method.id);
         }
         if matches!(self.source, Source::Arm64(_)) {
             operators::write_operators(context, &mut graph);
@@ -245,14 +245,14 @@ impl Decompiler {
         match creation.kind {
             Machine::Async => {
                 machines::restore_async(context, &mut graph);
-                self.restore_calls(context, &mut graph);
+                self.restore_calls(context, &mut graph, method.id);
                 machines::restore_result(context, &mut graph);
                 fold(context, &mut graph);
                 machines::restore_awaits(context, &mut graph);
                 handlers::restore_handlers(context, &mut graph);
             }
             Machine::Iterator => {
-                self.restore_calls(context, &mut graph);
+                self.restore_calls(context, &mut graph, method.id);
                 let mut read = |context: &mut Context, method: &MethodRef| self.read_graph(context, method).ok().map(|r| r.0);
                 if !machines::restore_iterator(&mut graph, context, &mut read) {
                     return None;
@@ -300,6 +300,15 @@ impl Decompiler {
         conform::conform(&context, &mut block, &result, self.definition(id));
         pins::add_pins(&mut context, &mut block);
         let mut constructor_call = if &*method.name == ".ctor" { take_constructor_call(&context, &mut block) } else { None };
+        // Native code can leave out constructors in between, and C# cannot.
+        let parent = self.code.get(id.owner).parent.as_ref().and_then(|p| self.code.definition(p));
+        let is_distant = |call: &ConstructorCall| call.is_base && self.code.definition(&call.method.owner) != parent;
+        if constructor_call.as_ref().is_some_and(is_distant) {
+            constructor_call = None;
+        }
+        if constructor_call.is_none() && &*method.name == ".ctor" {
+            constructor_call = self.base_constructor(&context, &mut block);
+        }
         if let Some(call) = &mut constructor_call {
             inline_arguments(&context, call, &mut block);
             rules::overload(&context, &call.method, &mut call.arguments);

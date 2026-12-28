@@ -352,6 +352,33 @@ fn show_exporting(rows: &mut Rows, preferences: &mut Preferences) {
             ShaderVariants::All => words.pick("All", "Tất cả"),
         },
     );
+    rows.title(["Scripts", "Script"]);
+    rows.toggle(
+        ["Make scripts compile", "Sửa script để compile được"],
+        [
+            "Compiles them with your Unity editor after an export of all scripts. Code with errors becomes comments.",
+            "Compile bằng Unity trên máy sau khi xuất toàn bộ script. Chỗ nào lỗi sẽ thành comment.",
+        ],
+        &mut export.checks_scripts,
+    );
+    let editor = &mut export.editor;
+    let description = editor.as_ref().map(|f| f.display().to_string());
+    let description = description.as_deref().unwrap_or(words.pick("Found through Unity Hub", "Tự tìm qua Unity Hub"));
+    rows.row(["Unity editor", "Unity Editor"], [description; 2], |ui| {
+        ui.horizontal(|ui| {
+            let response = ui.button(words.pick("Choose…", "Chọn…"));
+            if response.clicked()
+                && let Some(chosen) = choose_folder(editor.as_ref())
+            {
+                *editor = Some(chosen);
+            }
+            if editor.is_some() && ui.button(words.pick("Automatic", "Tự động")).clicked() {
+                *editor = None;
+            }
+            response
+        })
+        .inner
+    });
     rows.title(["Files", "File"]);
     rows.toggle(
         ["Files for Unity (.meta)", "File cho Unity (.meta)"],

@@ -194,7 +194,11 @@ impl<'a> Writer<'a> {
         };
         let values: Vec<(&Arc<str>, i64)> =
             definition.fields.iter().filter_map(|f| Some((&f.name, f.constant.as_ref()?.as_i64()?))).collect();
-        if let Some((name, _)) = values.iter().find(|(_, v)| *v == value) {
+        // Old names of a value can be errors.
+        let is_old =
+            |name: &str| definition.fields.iter().any(|f| *f.name == *name && has_attribute(code, &f.attributes, "ObsoleteAttribute"));
+        let mut same = values.iter().filter(|(_, v)| *v == value);
+        if let Some((name, _)) = same.clone().find(|(name, _)| !is_old(name)).or_else(|| same.next()) {
             self.write_type(of);
             let _ = write!(self.text, ".{}", identifier(name));
             return;
@@ -228,6 +232,12 @@ impl<'a> Writer<'a> {
         self.text.push('(');
         self.write_type(of);
         self.text.push(')');
+        let value = match self.scope.code.enum_type(of) {
+            Some(Primitive::U8) => value & 0xFF,
+            Some(Primitive::U16) => value & 0xFFFF,
+            Some(Primitive::U32) => value & 0xFFFF_FFFF,
+            _ => value,
+        };
         let _ = if value < 0 { write!(self.text, "({value})") } else { write!(self.text, "{value}") };
     }
 
@@ -299,6 +309,34 @@ impl<'a> Writer<'a> {
         self.text.push('.');
     }
 
+    /// Whether a type has a method with the name of an extension method. C# would call that one.
+    fn has_own_method(&self, target: &Expr, method: &MethodRef, name: &str) -> bool {
+        let code = self.scope.code;
+        let target = if let Expr::AddressOf(inner) = target { inner } else { target };
+        let of = match target {
+            Expr::This => self.scope.types.last().map(|&id| Type::Class(id)),
+            Expr::Variable(variable) => self.variables.get(*variable as usize).map(|v| v.var_type.clone()),
+            Expr::Field(_, field) => Some(field.field_type.clone()),
+            Expr::Call(_, method, _) | Expr::Property(_, method, _) => Some(method.result.clone()),
+            Expr::New(method, ..) => Some(method.owner.clone()),
+            _ => method.parameters.first().cloned(),
+        };
+        let mut next = of.map(|of| if let Type::Reference(inner) = of { (*inner).clone() } else { of });
+        for _ in 0..20 {
+            let Some(of) = next else { return false };
+            let Some(id) = code.definition(&of) else { return false };
+            let has_name = |m: &Method| {
+                let required = m.parameters.iter().filter(|p| p.flags & parameter_flags::OPTIONAL == 0).count();
+                *m.name == *name && required < method.parameters.len() && m.flags & method_flags::STATIC == 0
+            };
+            if code.get(id).methods.iter().any(has_name) {
+                return true;
+            }
+            next = code.parent(&of);
+        }
+        false
+    }
+
     fn method_definition(&self, method: &MethodRef) -> Option<&'a Method> {
         let id = method.id?;
         self.scope.code.get(id.owner).methods.get(id.index as usize)
@@ -314,6 +352,7 @@ impl<'a> Writer<'a> {
             && definition.parameters.last().is_some_and(|p| has_attribute(code, &p.attributes, "ParamArrayAttribute"))
             && arguments.len() + skipped == definition.parameters.len()
             && !matches!(items.as_slice(), [Expr::Constant(Constant::Null) | Expr::NewArray(..)])
+            && !self.has_plain_method(method, rest.len() + skipped + items.len())
         {
             (arguments, extra) = (rest, items);
         }
@@ -340,6 +379,16 @@ impl<'a> Writer<'a> {
         }
     }
 
+    /// Whether another method with the same name takes exactly so many values. C# prefers it to one with a list.
+    fn has_plain_method(&self, method: &MethodRef, count: usize) -> bool {
+        let Some(id) = method.id else { return false };
+        let methods = &self.scope.code.get(id.owner).methods;
+        methods.iter().enumerate().any(|(index, other)| {
+            let has_list = other.parameters.last().is_some_and(|p| has_attribute(self.scope.code, &p.attributes, "ParamArrayAttribute"));
+            index != id.index as usize && other.name == method.name && other.parameters.len() == count && !has_list
+        })
+    }
+
     fn type_arguments(&mut self, arguments: &[Type]) {
         if arguments.is_empty() {
             return;
@@ -360,7 +409,8 @@ impl<'a> Writer<'a> {
         let is_extension = target.is_none()
             && !arguments.is_empty()
             && self.method_definition(method).is_some_and(|d| has_attribute(code, &d.attributes, "ExtensionAttribute"))
-            && !matches!(arguments[0], Expr::Constant(Constant::Null) | Expr::Default(_) | Expr::Lambda(_) | Expr::Delegate(..));
+            && !matches!(arguments[0], Expr::Constant(Constant::Null) | Expr::Default(_) | Expr::Lambda(_) | Expr::Delegate(..))
+            && !self.has_own_method(&arguments[0], method, &name);
         let mut skipped = 0;
         match target {
             Some(target) => self.target(target, &name),
@@ -806,7 +856,15 @@ impl<'a> Writer<'a> {
             }
         }
         self.text.push_str(" => ");
+        let is_nothing = |value: &Expr| matches!(value, Expr::Unknown(_, of, _) | Expr::Default(of) if *of == Type::VOID);
         match lambda.block.as_slice() {
+            [Stmt::Expr(value)] if is_nothing(value) => {
+                self.text.push_str("{ ");
+                self.expression(value, ASSIGNMENT);
+                let end = self.text.trim_end_matches(" default(void)").len();
+                self.text.truncate(end);
+                self.text.push_str(" }");
+            }
             [Stmt::Return(Some(value)) | Stmt::Expr(value)] => self.expression(value, ASSIGNMENT),
             [] => self.text.push_str("{ }"),
             block => {
