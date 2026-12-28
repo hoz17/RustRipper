@@ -72,6 +72,7 @@ pub struct Program {
     pub helpers: Helpers,
     pub(super) layouts: RwLock<HashMap<Type, Option<Arc<super::layout::Layout>>>>,
     pub accessors: RwLock<HashMap<TypeId, Arc<crate::decompile::Accessors>>>,
+    pub constructors: RwLock<HashMap<TypeId, Arc<Vec<crate::decompile::Template>>>>,
     /// The methods whose code can be in others, by the outermost class
     pub bodies: RwLock<HashMap<(TypeId, Vec<Type>), Arc<crate::decompile::Bodies>>>,
     /// Whether functions use the values which registers have at their start
@@ -98,6 +99,7 @@ impl Program {
             helpers: Helpers::default(),
             layouts: RwLock::default(),
             accessors: RwLock::default(),
+            constructors: RwLock::default(),
             bodies: RwLock::default(),
             code,
             il2cpp,

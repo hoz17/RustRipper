@@ -24,6 +24,8 @@ pub struct Assembly {
     pub attributes: Vec<Attribute>,
     /// The names of the assemblies which are used.
     pub references: Vec<String>,
+    /// Whether the assembly comes with Unity, so it is not a part of the project.
+    pub is_engine: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -298,6 +300,8 @@ pub mod generic_flags {
     pub const CLASS: u16 = 4;
     pub const STRUCT: u16 = 8;
     pub const CONSTRUCTOR: u16 = 0x10;
+    /// Not a flag of .NET: `where T : unmanaged`, which IL2CPP does not store
+    pub const UNMANAGED: u16 = 0x8000;
 }
 
 impl Primitive {

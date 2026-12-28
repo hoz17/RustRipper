@@ -52,17 +52,18 @@ pub fn export(project: &Project, files: &[usize], folder: &Path, options: &Expor
 
 /// Replaces scripts which had to change because of others.
 fn write_late_scripts(project: &Project, files: &[usize], folder: &Path, report: &mut Report) {
-    let scripts = files.iter().map(|&i| &project.files[i]).filter(|f| f.kind == FileKind::Script);
-    let written: HashSet<&str> = scripts.map(|f| f.path.as_str()).collect();
-    if written.is_empty() {
+    if !files.iter().any(|&i| project.files[i].kind == FileKind::Script) {
         return;
     }
+    let written: HashSet<&str> = files.iter().map(|&i| project.files[i].path.as_str()).collect();
     let all: HashSet<&str> = project.files.iter().map(|f| f.path.as_str()).collect();
     for file in project.late_scripts() {
         let parent = file.path.rsplit_once('/').map_or("", |(parent, _)| parent);
         let is_near = |path: &&str| path.strip_prefix(parent).is_some_and(|rest| rest.starts_with('/'));
         let is_new = !all.contains(file.path.as_str());
-        if !written.contains(file.path.as_str()) && !(is_new && written.iter().any(is_near)) {
+        // A folder which only exists for the exported scripts
+        let is_wanted = || written.iter().any(is_near) || !all.iter().any(is_near);
+        if !written.contains(file.path.as_str()) && !(is_new && is_wanted()) {
             continue;
         }
         match write(folder, &file.path, &file.data) {

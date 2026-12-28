@@ -11,6 +11,7 @@ use crate::decompile::access::{is_accessible, is_type_accessible};
 use crate::decompile::tree::visit_block;
 use crate::decompile::types::Context;
 use crate::model::*;
+use crate::source::is_generated;
 
 const PRIVATE_PROTECTED: u16 = 2;
 const INTERNAL: u16 = 3;
@@ -20,8 +21,16 @@ const PROTECTED_INTERNAL: u16 = 5;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Member {
     Type(TypeId),
+    /// A type of the compiler whose use could not be replaced by the code for which it was made
+    Generated(TypeId),
     Field(TypeId, u32),
     Method(MethodId),
+    /// A `readonly` field which other methods write to
+    Written(TypeId, u32),
+    /// A `readonly` structure with such a field
+    Changed(TypeId),
+    /// A property without `set` which other methods write to, by its field
+    Setter(TypeId, u32),
 }
 
 /// The members which have to be more accessible than in the game
@@ -29,6 +38,8 @@ pub struct Needs<'a> {
     code: &'a Code,
     /// Whether the source code of an assembly is a part of the project
     is_written: &'a dyn Fn(u32) -> bool,
+    /// Whether the code is that of a constructor, and whether that of a static one
+    constructor: Option<bool>,
     found: HashSet<Member>,
     /// Assemblies whose internal members are used by others
     friends: BTreeSet<(u32, u32)>,
@@ -53,14 +64,33 @@ pub fn widen(access: u16) -> u16 {
 
 impl<'a> Needs<'a> {
     pub fn new(code: &'a Code, is_written: &'a dyn Fn(u32) -> bool) -> Self {
-        Self { code, is_written, found: HashSet::new(), friends: BTreeSet::new() }
+        Self { code, is_written, constructor: None, found: HashSet::new(), friends: BTreeSet::new() }
     }
 
     /// Looks for members which the code of a type cannot use yet.
     pub fn add(&mut self, owner: TypeId, bodies: &TypeBodies) {
         let context = Context { code: self.code, owner: Type::Class(owner), variables: Vec::new(), parameters: 0 };
-        for body in bodies.methods.values().chain(bodies.fields.values()) {
-            body.variables.iter().for_each(|v| self.add_type(&context, &v.var_type));
+        let methods = &self.code.get(owner).methods;
+        let constructor = |index: &u32| match &*methods[*index as usize].name {
+            ".ctor" => Some(false),
+            ".cctor" => Some(true),
+            _ => None,
+        };
+        let own = bodies.methods.iter().map(|(index, body)| (constructor(index), body));
+        for (constructor, body) in own.chain(bodies.fields.values().map(|body| (None, body))) {
+            self.constructor = constructor;
+            // Variables which are not used anymore can still have a type of the compiler.
+            let mut used = HashSet::new();
+            visit_block(&body.block, &mut |value| {
+                if let Expr::Variable(variable) = value {
+                    used.insert(*variable as usize);
+                }
+            });
+            for (index, variable) in body.variables.iter().enumerate() {
+                if used.contains(&index) || !classes(self.code, &variable.var_type).iter().any(|id| is_generated(self.code.get(*id))) {
+                    self.add_type(&context, &variable.var_type);
+                }
+            }
             let mut look = |value: &Expr| self.add_expression(&context, value);
             visit_block(&body.block, &mut look);
             if let Some(call) = &body.constructor_call {
@@ -83,15 +113,20 @@ impl<'a> Needs<'a> {
                 if let Some(id) = method.id {
                     self.add_method(context, id);
                 }
+                if let Expr::Call(_, _, arguments) | Expr::New(_, arguments, _) = value {
+                    self.add_changed_arguments(context, method, arguments);
+                }
                 if let (Expr::New(_, _, members), Some(owner)) = (value, self.code.definition(&method.owner)) {
                     for member in members {
                         let Initializer::Member(name, _) = member else { continue };
-                        if let Some(index) = self.code.get(owner).fields.iter().position(|f| f.name == *name) {
+                        if let Some(index) = self.code.get(owner).fields.iter().position(|f| *property_of(&f.name) == **name) {
                             self.add_field(context, owner, index as u32);
+                            self.add_written(context, owner, index as u32, false);
                         }
                     }
                 }
             }
+            Expr::Assign(_, target, _) | Expr::Increment(_, _, target) => self.add_change(context, target),
             Expr::Cast(of, _) | Expr::As(_, of) | Expr::Is(_, of, _) | Expr::Default(of) | Expr::Enum(of, _) | Expr::NewArray(of, ..) => {
                 self.add_type(context, of);
             }
@@ -99,9 +134,67 @@ impl<'a> Needs<'a> {
         }
     }
 
+    /// Methods can change what they get with `ref` or `out`.
+    fn add_changed_arguments(&mut self, context: &Context, method: &MethodRef, arguments: &[Expr]) {
+        let definition = method.id.and_then(|id| self.code.get(id.owner).methods.get(id.index as usize));
+        for (index, argument) in arguments.iter().enumerate() {
+            let flags = definition.and_then(|d| d.parameters.get(index)).map_or(0, |p| p.flags);
+            if let Expr::AddressOf(target) = argument
+                && matches!(method.parameters.get(index), Some(Type::Reference(_)))
+                && ReferenceKind::new(flags) != ReferenceKind::In
+            {
+                self.add_change(context, target);
+            }
+        }
+    }
+
+    /// Code writes to a place.
+    fn add_change(&mut self, context: &Context, target: &Expr) {
+        let Expr::Field(object, field) = target else { return };
+        let Some((owner, index)) = field.id else { return };
+        let is_own = context.code.definition(&context.owner) == Some(owner)
+            && match self.constructor {
+                Some(true) => object.is_none(),
+                Some(false) => object.as_deref() == Some(&Expr::This),
+                None => false,
+            };
+        self.add_written(context, owner, index, is_own);
+        // Changing a part of a structure changes the structure.
+        if let Some(object) = object
+            && self.code.is_value_type(&field.owner)
+        {
+            self.add_change(context, object);
+        }
+    }
+
+    fn add_written(&mut self, context: &Context, owner: TypeId, index: u32, is_own: bool) {
+        let definition = self.code.get(owner);
+        let Some(field) = definition.fields.get(index as usize) else { return };
+        if !(self.is_written)(definition.assembly) {
+            return;
+        }
+        let property = definition.properties.iter().find(|p| field.name.contains('<') && *p.name == *property_of(&field.name));
+        if let Some(setter) = property.and_then(|p| p.setter) {
+            self.add_method(context, MethodId { owner, index: setter });
+        } else if field.flags & field_flags::READ_ONLY != 0 && !is_own {
+            self.add_friend(context, definition.assembly);
+            self.found.insert(if property.is_some() { Member::Setter(owner, index) } else { Member::Written(owner, index) });
+            if definition.kind == Kind::Struct {
+                self.found.insert(Member::Changed(owner));
+            }
+        }
+    }
+
     fn add_field(&mut self, context: &Context, owner: TypeId, index: u32) {
-        let Some(field) = self.code.get(owner).fields.get(index as usize) else { return };
+        let definition = self.code.get(owner);
+        let Some(field) = definition.fields.get(index as usize) else { return };
         // The fields of properties and events have no name in C#.
+        if field.name.contains('<')
+            && let Some(property) = definition.properties.iter().find(|p| *p.name == *property_of(&field.name))
+            && let Some(getter) = property.getter
+        {
+            self.add_method(context, MethodId { owner, index: getter });
+        }
         if !field.name.contains('<') && self.add_member(context, Member::Field(owner, index), owner, field.flags) {
             self.widen_types(&field.field_type);
         }
@@ -135,11 +228,26 @@ impl<'a> Needs<'a> {
 
     fn add_type(&mut self, context: &Context, of: &Type) {
         for id in classes(self.code, of) {
+            self.add_generated(id);
+            if self.code.get(id).name.starts_with('<') {
+                continue;
+            }
             let assembly = self.code.get(id).assembly;
             if (self.is_written)(assembly) && !is_type_accessible(context, id) {
                 self.add_friend(context, assembly);
                 self.widen_type(id);
             }
+        }
+    }
+
+    fn add_generated(&mut self, id: TypeId) {
+        let definition = self.code.get(id);
+        if definition.declaring.is_some()
+            && is_generated(definition)
+            && !definition.name.ends_with("e__FixedBuffer")
+            && (self.is_written)(definition.assembly)
+        {
+            self.found.insert(Member::Generated(id));
         }
     }
 
@@ -162,6 +270,11 @@ impl<'a> Needs<'a> {
     }
 }
 
+/// The name of the property to which a field belongs, or that of the field
+fn property_of(name: &str) -> &str {
+    name.strip_prefix('<').and_then(|n| n.strip_suffix(">k__BackingField")).unwrap_or(name)
+}
+
 /// The modifier of a class in another one, with the numbers for members
 pub fn nested_access(definition: &TypeDef) -> u16 {
     match definition.flags & type_flags::VISIBILITY {
@@ -176,7 +289,7 @@ pub fn nested_access(definition: &TypeDef) -> u16 {
 
 /// All classes in a type
 fn classes(code: &Code, of: &Type) -> Vec<TypeId> {
-    let mut result: Vec<TypeId> = match of {
+    match of {
         Type::Class(id) => vec![*id],
         Type::Generic(generic) => {
             let arguments = generic.1.iter().flat_map(|a| classes(code, a));
@@ -184,9 +297,7 @@ fn classes(code: &Code, of: &Type) -> Vec<TypeId> {
         }
         Type::Array(inner) | Type::Matrix(inner, _) | Type::Pointer(inner) | Type::Reference(inner) => classes(code, inner),
         _ => Vec::new(),
-    };
-    result.retain(|id| !code.get(*id).name.starts_with('<'));
-    result
+    }
 }
 
 /// What is known about the needs of the files which were written until now
@@ -209,7 +320,8 @@ impl AllNeeds {
         let Ok(mut state) = self.state.lock() else { return };
         for member in needs.found {
             let owner = match member {
-                Member::Type(id) | Member::Field(id, _) => id,
+                Member::Type(id) | Member::Changed(id) | Member::Generated(id) => id,
+                Member::Field(id, _) | Member::Written(id, _) | Member::Setter(id, _) => id,
                 Member::Method(id) => id.owner,
             };
             state.members.entry(outermost(needs.code, owner)).or_default().insert(member);

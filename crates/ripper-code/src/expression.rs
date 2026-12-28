@@ -481,7 +481,11 @@ impl<'a> Writer<'a> {
             }
             Expr::NewArray(element, sizes, items) => self.new_array(element, sizes, items.as_deref()),
             Expr::Element(target, index) => {
+                // `new T[1][0]` would be an array of arrays.
+                let is_new = matches!(**target, Expr::NewArray(_, _, None));
+                self.text.push_str(if is_new { "(" } else { "" });
                 self.expression(target, PRIMARY);
+                self.text.push_str(if is_new { ")" } else { "" });
                 self.text.push('[');
                 self.list(index);
                 self.text.push(']');
@@ -827,7 +831,9 @@ impl<'a> Writer<'a> {
         for (index, statement) in block.iter().enumerate() {
             self.statement(statement);
             // C# needs a statement after each label.
-            if matches!(statement, Stmt::Label(_)) && index + 1 == block.len() {
+            if matches!(statement, Stmt::Label(_))
+                && block[index + 1..].iter().all(|s| matches!(s, Stmt::Comment(_) | Stmt::Expr(Expr::Unknown(..)) | Stmt::LocalFunction(_)))
+            {
                 self.line(";");
             }
         }
@@ -1041,6 +1047,8 @@ impl<'a> Writer<'a> {
                 {
                     self.text.push('&');
                     self.expression(place, UNARY);
+                } else {
+                    self.expression(value, LOWEST);
                 }
                 self.text.push_str(")\n");
                 self.block(block);

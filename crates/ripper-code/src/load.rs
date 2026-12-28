@@ -71,7 +71,11 @@ impl GameSource {
             let metadata = Metadata::read(metadata.clone(), game.version)?;
             let binary = Binary::read(binary.clone()).map_err(|e| e.within(path))?;
             let il2cpp = Il2Cpp::new(binary, metadata)?;
-            return Ok(Self { code: Arc::new(il2cpp.to_code()), origin: Origin::Il2Cpp(Box::new(il2cpp)) });
+            let mut code = il2cpp.to_code();
+            for assembly in &mut code.assemblies {
+                assembly.is_engine = ripper_core::assemblies::engine_assembly(&assembly.name, game.version).is_some();
+            }
+            return Ok(Self { code: Arc::new(code), origin: Origin::Il2Cpp(Box::new(il2cpp)) });
         }
         if game.code.assemblies.is_empty() {
             bail!("the game has no code which can be read");

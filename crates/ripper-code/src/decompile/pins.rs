@@ -5,7 +5,75 @@ use super::types::Context;
 use crate::ast::*;
 use crate::model::*;
 
+/// `(T*)reference`: the address of what a variable refers to
+fn write_addresses(context: &Context, block: &mut Block) {
+    transform_block(block, &mut |value| {
+        if let Expr::Cast(Type::Pointer(_), inner) = value
+            && let Expr::Variable(variable) = **inner
+            && matches!(context.variable_type(variable), Type::Reference(_))
+        {
+            **inner = Expr::AddressOf(Box::new(Expr::Variable(variable)));
+        }
+    });
+}
+
+/// Removes `reference = null`, which ends the time in which an object cannot move.
+fn remove_ends(context: &Context, block: &mut Block) {
+    fn is_null(value: &Expr) -> bool {
+        match value {
+            Expr::AddressOf(inner) | Expr::Cast(_, inner) | Expr::Dereference(inner, _) => is_null(inner),
+            Expr::Constant(constant) => *constant == Constant::Null || constant.as_i64() == Some(0),
+            _ => false,
+        }
+    }
+    let mut read: std::collections::HashMap<VarId, usize> = std::collections::HashMap::new();
+    visit_block(block, &mut |value| {
+        if let Expr::Variable(variable) = value {
+            *read.entry(*variable).or_insert(0) += 1;
+        }
+    });
+    transform_lists(block, &mut |list| {
+        list.retain(|statement| match statement {
+            Stmt::Expr(Expr::Assign(None, target, value)) => match **target {
+                Expr::Variable(variable) => {
+                    let is_only = read.get(&variable) == Some(&1);
+                    !(is_only && is_null(value) && matches!(context.variable_type(variable), Type::Reference(_)))
+                }
+                _ => true,
+            },
+            _ => true,
+        });
+    });
+}
+
+/// Old compilers get the address of a text from that of the object: `c = (char*)text; if (c != null) c += OffsetToStringData;`
+fn pin_texts(context: &mut Context, block: &mut Block) {
+    fn text<'e>(context: &Context, value: &'e Expr) -> Option<&'e Expr> {
+        let Expr::Cast(Type::Pointer(_), inner) = value else { return None };
+        let Expr::Cast(Type::Primitive(Primitive::UIntPtr | Primitive::IntPtr), inner) = &**inner else { return None };
+        (context.type_of(inner) == Type::STRING).then_some(inner)
+    }
+    transform_lists(block, &mut |list| {
+        for index in (0..list.len()).rev() {
+            let Stmt::Expr(Expr::Assign(None, target, value)) = &list[index] else { continue };
+            let (Expr::Variable(pointer), Some(text)) = (&**target, text(context, value)) else { continue };
+            let (pointer, text) = (*pointer, text.clone());
+            let is_test = matches!(list.get(index + 1), Some(Stmt::If(_, then, other)) if other.is_empty() && matches!(then.as_slice(),
+                [Stmt::Expr(Expr::Assign(None, target, _))] if **target == Expr::Variable(pointer)));
+            let mut inside: Block = list.drain(index..).collect();
+            inside.drain(..if is_test { 2 } else { 1 });
+            let of = Type::Pointer(std::sync::Arc::new(Type::Primitive(Primitive::Char)));
+            let variable = context.add_variable(of);
+            inside.insert(0, Stmt::Expr(Expr::Assign(None, Box::new(Expr::Variable(pointer)), Box::new(Expr::Variable(variable)))));
+            list.push(Stmt::Fixed(variable, text, inside));
+        }
+    });
+}
+
 pub fn add_pins(context: &mut Context, block: &mut Block) {
+    pin_texts(context, block);
+    remove_ends(context, block);
+    write_addresses(context, block);
     let mut has_address = false;
     visit_block(block, &mut |value| has_address |= address(context, value).is_some());
     if has_address {

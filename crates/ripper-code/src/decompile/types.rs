@@ -251,7 +251,11 @@ impl Context<'_> {
             Expr::NullConditional(_, rest) => self.type_of(rest),
             Expr::Receiver => Type::OBJECT,
             Expr::TypeOf(_) => self.system_type("Type"),
-            Expr::AddressOf(inner) => Type::Reference(Arc::new(self.type_of(inner))),
+            Expr::AddressOf(inner) => match self.type_of(inner) {
+                // The reference in a variable
+                of @ Type::Reference(_) => of,
+                of => Type::Reference(Arc::new(of)),
+            },
             Expr::Lambda(lambda) => lambda.delegate.clone(),
             Expr::Tuple(_) | Expr::Throw(_) => Type::OBJECT,
             Expr::Interpolated(_) => Type::STRING,

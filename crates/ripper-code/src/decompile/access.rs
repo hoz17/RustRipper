@@ -224,7 +224,10 @@ impl Decompiler {
                 };
             }
             Expr::New(method, arguments, members) => {
-                if arguments.is_empty() && self.use_constructor(method, members, arguments) {
+                if arguments.is_empty()
+                    && (self.use_constructor(method, members, arguments)
+                        || self.restore_constructor(program, context, method, members, arguments))
+                {
                     return;
                 }
                 let Some(owner) = self.code.definition(&method.owner) else { return };

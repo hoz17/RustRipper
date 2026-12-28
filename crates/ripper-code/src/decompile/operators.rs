@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use super::stack::is_pure;
+use super::stack::{Graph, is_pure};
 use super::tree::transform_block;
 use super::types::Context;
 use crate::ast::*;
@@ -356,4 +356,54 @@ fn quaternion_product(context: &Context, of: &Type, arguments: &[Expr]) -> Optio
         return None;
     };
     Some(binary(BinaryOp::Multiply, a.clone(), b.clone()))
+}
+
+/// Writes the call of an operator as the operator itself.
+pub fn written(method: &MethodRef, mut arguments: Vec<Expr>) -> Result<Expr, Vec<Expr>> {
+    let binary = super::types::OPERATORS.iter().find(|(name, _)| *name == &*method.name).map(|(_, op)| *op);
+    if let (Some(op), 2) = (binary, arguments.len()) {
+        let b = Box::new(arguments.pop().unwrap_or(Expr::NULL));
+        let a = Box::new(arguments.pop().unwrap_or(Expr::NULL));
+        return Ok(Expr::Binary(op, a, b));
+    }
+    if arguments.len() != 1 {
+        return Err(arguments);
+    }
+    let value = Box::new(arguments.remove(0));
+    Ok(match &*method.name {
+        "op_UnaryNegation" => Expr::Unary(UnaryOp::Negate, value),
+        "op_OnesComplement" => Expr::Unary(UnaryOp::Complement, value),
+        "op_LogicalNot" => Expr::Unary(UnaryOp::Not, value),
+        "op_UnaryPlus" => *value,
+        "op_Explicit" | "op_Implicit" => Expr::Cast(method.result.clone(), value),
+        "op_Increment" | "op_Decrement" => {
+            let op = if &*method.name == "op_Increment" { BinaryOp::Add } else { BinaryOp::Subtract };
+            let one = Expr::Cast(method.result.clone(), Box::new(Expr::int(1)));
+            Expr::Binary(op, value, Box::new(one))
+        }
+        _ => return Err(vec![*value]),
+    })
+}
+
+/// Calls of operators appear when the calls of other methods are restored.
+pub fn write_operators(context: &Context, graph: &mut Graph) {
+    graph.expressions_mut(&mut |value| {
+        value.transform(&mut |part: &mut Expr| {
+            if let Expr::Call(None, method, arguments) = part
+                && method.name.starts_with("op_")
+            {
+                let values = std::mem::take(arguments).into_iter().map(|argument| match argument {
+                    Expr::AddressOf(inner) => *inner,
+                    other => match context.type_of(&other) {
+                        Type::Reference(of) => Expr::Dereference(Box::new(other), (*of).clone()),
+                        _ => other,
+                    },
+                });
+                match written(method, values.collect()) {
+                    Ok(result) => *part = result,
+                    Err(old) => *arguments = old,
+                }
+            }
+        });
+    });
 }

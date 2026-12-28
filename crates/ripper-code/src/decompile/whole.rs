@@ -41,13 +41,18 @@ fn copied(context: &Context, value: &Expr) -> Option<Expr> {
     let mut has_hidden = false;
     let mut source = None;
     for member in members {
-        let from = match member {
-            Initializer::Member(name, Expr::Field(Some(from), field)) if field.name == *name && field.owner == method.owner => {
+        let Initializer::Member(name, value) = member else { return None };
+        let mut value = value;
+        while let Expr::Cast(Type::Primitive(_) | Type::Class(_), inner) = value {
+            value = inner;
+        }
+        let from = match value {
+            Expr::Field(Some(from), field) if field.name == *name && field.owner == method.owner => {
                 has_hidden |= is_hidden(field);
                 from
             }
-            Initializer::Member(name, Expr::Property(Some(from), getter, _))
-                if getter.name.strip_prefix("get_") == Some(&**name) && getter.owner == method.owner =>
+            Expr::Property(Some(from), getter, _)
+                if getter.name.strip_prefix("get_").is_some_and(|n| is_same_name(n, name)) && getter.owner == method.owner =>
             {
                 from
             }
@@ -59,6 +64,11 @@ fn copied(context: &Context, value: &Expr) -> Option<Expr> {
         source = Some(&**from);
     }
     source.filter(|_| members.len() == count || has_hidden).cloned()
+}
+
+/// Whether a property has the name of its field: `Length` and `m_Length`
+fn is_same_name(property: &str, field: &str) -> bool {
+    property == field || property.eq_ignore_ascii_case(field.strip_prefix("m_").unwrap_or(field).trim_start_matches('_'))
 }
 
 /// The object, the field and the value of `object.field = value`

@@ -16,6 +16,7 @@ pub mod needs;
 pub mod script_types;
 pub mod source;
 pub mod sources;
+mod unmanaged;
 pub mod unwind;
 
 pub use load::{GameSource, Opened, open};

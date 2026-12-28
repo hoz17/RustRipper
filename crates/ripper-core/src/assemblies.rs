@@ -46,7 +46,10 @@ fn parse_version(text: &str) -> UnityVersion {
 
 /// The GUID of an assembly if it comes with Unity. The name is without `.dll`.
 pub fn engine_assembly(name: &str, version: UnityVersion) -> Option<Guid> {
-    let extensions = assemblies().get(name)?;
+    let Some(extensions) = assemblies().get(name) else {
+        // A module of a newer version
+        return (name.starts_with("UnityEngine.") && name.ends_with("Module")).then_some(UNITY_ENGINE);
+    };
     let own = extensions.iter().rfind(|e| (e.since..e.until).contains(&version));
     match own {
         Some(extension) => Some(extension.guid),

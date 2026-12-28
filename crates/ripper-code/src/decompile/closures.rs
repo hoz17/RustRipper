@@ -20,7 +20,7 @@ pub fn is_closure(code: &Code, of: &Type) -> bool {
     name.starts_with("<>c__DisplayClass") || name.starts_with('<') && name.contains("__AnonStorey")
 }
 
-fn is_local_function(name: &str) -> bool {
+pub fn is_local_function(name: &str) -> bool {
     name.starts_with('<') && name.contains(">g__")
 }
 
@@ -30,7 +30,7 @@ fn is_lambda(code: &Code, method: &MethodRef) -> bool {
 }
 
 /// The name in the code of a local function such as `<Update>g__Move|3_0`
-fn local_name(name: &str) -> &str {
+pub fn local_name(name: &str) -> &str {
     name.split_once(">g__").map_or(name, |(_, rest)| rest.split_once('|').map_or(rest, |(name, _)| name))
 }
 

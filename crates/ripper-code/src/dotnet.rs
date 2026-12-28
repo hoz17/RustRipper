@@ -555,7 +555,7 @@ impl DotNet {
                 }
             }
             let references = (1..=module.count(ASSEMBLY_REF)).map(|row| module.text(ASSEMBLY_REF, row, 6).to_owned()).collect();
-            code.assemblies.push(Assembly { name: module.name.clone(), types, attributes: Vec::new(), references });
+            code.assemblies.push(Assembly { name: module.name.clone(), types, attributes: Vec::new(), references, is_engine: false });
         }
         code.index_names();
         for module in &mut self.modules {

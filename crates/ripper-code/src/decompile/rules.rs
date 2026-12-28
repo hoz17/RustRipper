@@ -201,7 +201,7 @@ pub fn derives(context: &Context, from: &Type, to: &Type) -> bool {
 }
 
 /// Whether C# converts a value on its own
-fn converts(context: &Context, value: Option<&Expr>, from: &Type, to: &Type) -> bool {
+pub fn converts(context: &Context, value: Option<&Expr>, from: &Type, to: &Type) -> bool {
     let code = context.code;
     match value {
         Some(Expr::Constant(Constant::Null)) => return !code.is_value_type(to) || code.is(to, "System", "Nullable`1"),

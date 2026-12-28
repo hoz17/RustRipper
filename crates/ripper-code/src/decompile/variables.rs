@@ -118,11 +118,11 @@ fn declare_in(context: &Context, block: &mut Block, declared: &mut HashSet<VarId
             *first = Stmt::Declare(variable, Some(value.clone()));
             continue;
         }
-        let of = &context.variables[variable as usize].var_type;
-        let is_needed = matches!(access(context, &block[index..], variable), Access::Read);
-        let is_reference = matches!(of, Type::Reference(_));
-        let value = (is_needed && !is_reference)
-            .then(|| if context.code.is_value_type(of) || !is_class(context, of) { Expr::Default(of.clone()) } else { Expr::NULL });
+        // [`super::assigned`] adds a value if one is needed.
+        let value = match &context.variables[variable as usize].var_type {
+            Type::Reference(of) => Some(super::conform::unknown_place("a place which is not known yet", of)),
+            _ => None,
+        };
         block.insert(index, Stmt::Declare(variable, value));
     }
     for statement in block.iter_mut() {
@@ -133,14 +133,6 @@ fn declare_in(context: &Context, block: &mut Block, declared: &mut HashSet<VarId
         if let Stmt::LocalFunction(function) = statement {
             declare_in(context, &mut Arc::make_mut(function).block, declared);
         }
-    }
-}
-
-fn is_class(context: &Context, of: &Type) -> bool {
-    match of {
-        Type::Array(_) | Type::Matrix(..) => true,
-        Type::TypeParameter(_) | Type::MethodParameter(_) => false,
-        other => !context.code.is_value_type(other),
     }
 }
 

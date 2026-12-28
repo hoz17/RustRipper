@@ -15,8 +15,12 @@ use crate::names::parameter_names;
 use crate::source::BodySource;
 
 pub(crate) mod access;
+mod assigned;
 mod casts;
 mod closures;
+mod conform;
+mod constructors;
+mod engine;
 pub(crate) mod flow;
 mod handlers;
 mod inlined;
@@ -44,6 +48,8 @@ use stack::{End, Graph, Layout};
 use types::Context;
 
 pub use access::Accessors;
+pub use constructors::Template;
+pub use engine::{HELPER, HELPER_SOURCE};
 pub use inlined::Bodies;
 pub(crate) use rules::derives;
 
@@ -186,6 +192,9 @@ impl Decompiler {
         } else {
             self.restore_calls(context, &mut graph);
         }
+        if matches!(self.source, Source::Arm64(_)) {
+            operators::write_operators(context, &mut graph);
+        }
         rename_backing_fields(&mut graph);
         if matches!(self.source, Source::Arm64(_)) {
             known::follow_numbers(&mut graph, context.variables.len(), first_local);
@@ -264,11 +273,16 @@ impl Decompiler {
         whole::join_fields(&context, &mut block);
         self.use_properties(&context, &mut block);
         if matches!(self.source, Source::Arm64(_)) {
+            engine::restore_members(&mut context, &mut block);
             loops::restore_loops(&mut context, &mut block);
         }
         polish::polish(&mut context, &mut block);
         if matches!(self.source, Source::Arm64(_)) {
             operators::restore_operators(&context, &mut block);
+        }
+        if matches!(self.source, Source::Arm64(_)) {
+            whole::join_fields(&context, &mut block);
+            engine::hide_members(&mut context, &mut block);
         }
         if &*method.name == "Finalize" && method.parameters.is_empty() {
             unwrap_finalizer(&mut block);
@@ -278,7 +292,12 @@ impl Decompiler {
         if matches!(self.source, Source::Arm64(_)) {
             patterns::restore_patterns(&mut context, &mut block);
         }
+        if matches!(self.source, Source::Arm64(_)) {
+            conform::separate_copies(&mut context, &mut block);
+        }
+        conform::call_managed(&context, &mut block);
         rules::apply(&context, &mut block, &result);
+        conform::conform(&context, &mut block, &result, self.definition(id));
         pins::add_pins(&mut context, &mut block);
         let mut constructor_call = if &*method.name == ".ctor" { take_constructor_call(&context, &mut block) } else { None };
         if let Some(call) = &mut constructor_call {
@@ -302,6 +321,10 @@ impl Decompiler {
         };
         variables::name_variables(&mut context, &body.block);
         variables::declare(&context, &mut body.block);
+        let method = self.definition(id);
+        let result = if body.is_async { task_result(&method.return_type) } else { method.return_type.clone() };
+        let has_values = body.constructor_call.as_ref().is_some_and(|c| !c.is_base);
+        assigned::complete(&context, method, &result, has_values, &mut body.block);
         body.variables = context.variables;
     }
 

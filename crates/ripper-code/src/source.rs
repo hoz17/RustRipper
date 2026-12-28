@@ -213,6 +213,7 @@ impl<'a> TypeWriter<'a> {
     fn write_attributes(&mut self, attributes: &[Attribute], target: &str, is_inline: bool) {
         for attribute in attributes {
             let is_generated = |argument: &Argument| match argument {
+                Argument::Type(Type::Missing(of)) => is_generated_name(&of.name) || of.name.contains("PostfixBurstDelegate"),
                 Argument::Type(of) => self.code.definition(of).is_some_and(|id| is_generated(self.code.get(id))),
                 // Old compilers cannot use structures which are only on the stack.
                 Argument::Constant(Constant::String(text)) => text.starts_with("Types with embedded references are not supported"),
@@ -278,7 +279,8 @@ impl<'a> TypeWriter<'a> {
 
     fn write_constraints(&mut self, parameters: &[GenericParameter]) {
         for parameter in parameters {
-            let is_unmanaged = has_attribute(self.code, &parameter.attributes, "IsUnmanagedAttribute");
+            let is_unmanaged =
+                parameter.flags & generic_flags::UNMANAGED != 0 || has_attribute(self.code, &parameter.attributes, "IsUnmanagedAttribute");
             let is_struct = parameter.flags & generic_flags::STRUCT != 0;
             let mut count = 0;
             let mut start = |writer: &mut Self| {
@@ -392,7 +394,8 @@ impl<'a> TypeWriter<'a> {
         let has = |name: &str| has_attribute(code, &definition.attributes, name);
         self.add(match definition.kind {
             Kind::Interface => "",
-            Kind::Struct => match (has("IsReadOnlyAttribute"), has("IsByRefLikeAttribute")) {
+            Kind::Struct => match (has("IsReadOnlyAttribute") && !self.widened.contains(&Member::Changed(id)), has("IsByRefLikeAttribute"))
+            {
                 (true, true) => "readonly ref ",
                 (true, false) => "readonly ",
                 (false, true) => "ref ",
@@ -473,7 +476,7 @@ impl<'a> TypeWriter<'a> {
             let index = index as u32;
             if accessors.contains(&index)
                 || is_bridge(method)
-                || is_generated_name(&method.name)
+                || is_generated_name(&method.name) && !is_generated(definition)
                 || self.is_hidden_method(definition, method, bodies.methods.get(&index))
             {
                 continue;
@@ -482,7 +485,8 @@ impl<'a> TypeWriter<'a> {
             self.write_method(definition, method, bodies.methods.get(&index));
         }
         for &nested in &definition.nested {
-            if !is_generated(self.code.get(nested)) && !self.is_fixed_buffer(definition, nested) {
+            let is_wanted = !is_generated(self.code.get(nested)) || self.widened.contains(&Member::Generated(nested));
+            if is_wanted && !self.is_fixed_buffer(definition, nested) {
                 separate(self, true);
                 self.write_type(nested);
             }
@@ -498,7 +502,7 @@ impl<'a> TypeWriter<'a> {
 
     fn is_hidden_field(&self, definition: &TypeDef, field: &Field) -> bool {
         // The parameters of primary constructors are fields like `<name>P`.
-        is_generated_name(&field.name) && !field.name.ends_with(">P")
+        is_generated_name(&field.name) && !field.name.ends_with(">P") && !is_generated(definition)
             || has_attribute(self.code, &field.attributes, "CompilerGeneratedAttribute")
                 && definition.events.iter().any(|e| e.name == field.name)
             || definition.events.iter().any(|e| e.name == field.name && e.event_type == field.field_type)
@@ -549,7 +553,8 @@ impl<'a> TypeWriter<'a> {
             self.add("const ");
         } else {
             self.add(if field.flags & STATIC != 0 { "static " } else { "" });
-            self.add(if field.flags & READ_ONLY != 0 { "readonly " } else { "" });
+            let is_changed = self.widened.contains(&Member::Written(owner, index));
+            self.add(if field.flags & READ_ONLY != 0 && !is_changed { "readonly " } else { "" });
             self.add(if field.is_volatile { "volatile " } else { "" });
         }
         self.writer.write_type(&field.field_type);
@@ -960,6 +965,11 @@ impl<'a> TypeWriter<'a> {
             self.write_body(definition, accessor, bodies.methods.get(&index));
         }
         if is_automatic {
+            if let (Some(field), Some(&owner)) = (field, self.writer.scope.types.last())
+                && self.widened.contains(&Member::Setter(owner, field as u32))
+            {
+                self.add(if self.method_access(definition, main) > 3 { " internal set;" } else { " set;" });
+            }
             self.add(" }");
             if let Some(value) = field.and_then(|f| bodies.fields.get(&(f as u32))) {
                 self.write_value(value);

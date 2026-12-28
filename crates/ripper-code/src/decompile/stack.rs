@@ -1129,7 +1129,7 @@ impl Builder<'_, '_> {
         }
         if method.name.starts_with("op_") {
             // References are only used to save copies here.
-            let mut arguments = arguments
+            let arguments = arguments
                 .into_iter()
                 .map(|argument| match argument {
                     Expr::AddressOf(inner) => *inner,
@@ -1139,37 +1139,13 @@ impl Builder<'_, '_> {
                     },
                 })
                 .collect::<Vec<_>>();
-            let binary = super::types::OPERATORS.iter().find(|(name, _)| *name == &*method.name).map(|(_, op)| *op);
-            if let (Some(op), 2) = (binary, arguments.len()) {
-                let b = Box::new(arguments.pop().unwrap_or(Expr::NULL));
-                let a = Box::new(arguments.pop().unwrap_or(Expr::NULL));
-                self.stack.push(Expr::Binary(op, a, b));
-                return Ok(());
-            }
-            let unary = match &*method.name {
-                "op_UnaryNegation" => Some(UnaryOp::Negate),
-                "op_OnesComplement" => Some(UnaryOp::Complement),
-                "op_LogicalNot" => Some(UnaryOp::Not),
-                _ => None,
+            let arguments = match super::operators::written(method, arguments) {
+                Ok(value) => {
+                    self.stack.push(value);
+                    return Ok(());
+                }
+                Err(arguments) => arguments,
             };
-            if let (Some(op), 1) = (unary, arguments.len()) {
-                self.stack.push(Expr::Unary(op, Box::new(arguments.remove(0))));
-                return Ok(());
-            }
-            if &*method.name == "op_UnaryPlus" && arguments.len() == 1 {
-                self.stack.push(arguments.remove(0));
-                return Ok(());
-            }
-            if matches!(&*method.name, "op_Explicit" | "op_Implicit") && arguments.len() == 1 {
-                self.stack.push(Expr::Cast(result.clone(), Box::new(arguments.remove(0))));
-                return Ok(());
-            }
-            if let ("op_Increment" | "op_Decrement", 1) = (&*method.name, arguments.len()) {
-                let op = if &*method.name == "op_Increment" { BinaryOp::Add } else { BinaryOp::Subtract };
-                let one = Expr::Cast(result.clone(), Box::new(Expr::int(1)));
-                self.stack.push(Expr::Binary(op, Box::new(arguments.remove(0)), Box::new(one)));
-                return Ok(());
-            }
             self.push_result(Expr::Call(None, method.clone(), arguments), result);
             return Ok(());
         }

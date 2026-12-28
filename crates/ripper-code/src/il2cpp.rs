@@ -367,6 +367,7 @@ impl Il2Cpp {
                 types,
                 attributes: Vec::new(),
                 references,
+                is_engine: false,
             });
         }
         let mut image_of = vec![0; metadata.types.len()];
@@ -401,6 +402,7 @@ impl Il2Cpp {
                 definition.kind = Kind::Delegate;
             }
         }
+        crate::unmanaged::mark(&mut code);
         code
     }
 }
@@ -459,6 +461,17 @@ impl Builder<'_> {
         let take = |first: i32, count: u16| first.max(0) as usize..first.max(0) as usize + usize::from(count);
         let first_method = row.first_method;
         let local = |method: i32| (method >= 0).then_some(method as u32);
+        // The places of fields are only a part of the source code if they were chosen there.
+        let offsets = (row.flags & type_flags::EXPLICIT != 0 && row.generic_container < 0)
+            .then(|| il2cpp.binary.word(il2cpp.metadata_registration.field_offsets + id as u64 * il2cpp.binary.pointer_size()).ok())
+            .flatten()
+            .filter(|table| *table != 0);
+        let header = if row.is_value_type() { 2 * il2cpp.binary.pointer_size() as u32 } else { 0 };
+        let offset = |index: usize, flags: u16| {
+            let offset = il2cpp.binary.u32(offsets? + index as u64 * 4).ok()?;
+            let is_static = flags & (field_flags::STATIC | field_flags::CONSTANT) != 0;
+            offset.checked_sub(header).filter(|_| !is_static)
+        };
         let fields = take(row.first_field, row.field_count).filter_map(|i| {
             let field = metadata.fields.get(i)?;
             let address = *il2cpp.type_addresses.get(usize::try_from(field.type_index).ok()?)?;
@@ -469,7 +482,7 @@ impl Builder<'_> {
                 field_type: il2cpp.type_of(field.type_index),
                 is_volatile: false,
                 constant: if flags & field_flags::CONSTANT != 0 { self.constant(&self.field_defaults, i as i32) } else { None },
-                offset: None,
+                offset: offset(i - row.first_field.max(0) as usize, flags),
                 attributes: self.attributes.read(image, field.token, field.attribute),
             })
         });
