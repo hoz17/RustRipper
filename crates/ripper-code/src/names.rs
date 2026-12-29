@@ -48,7 +48,11 @@ fn public_namespaces(name: &str) -> &'static [&'static str] {
 /// Makes a name which is allowed in C#. Compilers and tools which hide names create others.
 pub fn identifier(name: &str) -> String {
     let is_start = |c: char| c == '_' || c.is_alphabetic();
-    if name.contains([' ', '\0']) || name.is_empty() {
+    // `_ = value` would mean a type with the name `_` everywhere in the project.
+    if name.is_empty() {
+        return "__".to_owned();
+    }
+    if name.contains([' ', '\0']) {
         return format!("_{}", name.replace([' ', '\0'], "_"));
     }
     if name.starts_with(is_start) && name.chars().all(|c| is_start(c) || c.is_numeric()) {
@@ -56,7 +60,7 @@ pub fn identifier(name: &str) -> String {
         return if is_keyword { format!("@{name}") } else { name.to_owned() };
     }
     let mut result: String = name.chars().map(|c| if is_start(c) || c.is_numeric() { c } else { '_' }).collect();
-    if !result.starts_with(is_start) {
+    if !result.starts_with(is_start) || result == "_" {
         result.insert(0, '_');
     }
     // Names which only differ in the characters which are not allowed have to stay different.
@@ -80,9 +84,13 @@ pub fn parameter_names(method: &Method) -> Vec<String> {
     result
 }
 
-/// The name without the number of type parameters
+/// The name of a type without the number of type parameters
 pub fn short_name(name: &str) -> &str {
-    name.split('`').next().unwrap_or(name)
+    match name.split('`').next().unwrap_or(name) {
+        // The same as for other names which would become `_`
+        "_" => "__",
+        short => short,
+    }
 }
 
 /// How many type parameters a type has without those of the types around it
@@ -155,7 +163,12 @@ impl<'a> Scope<'a> {
 
     fn is_referenced(&self, assembly: u32) -> bool {
         let name = &self.code.assemblies[assembly as usize].name;
-        let references = &self.code.assemblies[self.assembly as usize].references;
+        let own = &self.code.assemblies[self.assembly as usize];
+        let references = &own.references;
+        // Scripts without an assembly definition can use all others of the project, also those which the build does not mention.
+        if own.name.starts_with("Assembly-CSharp") && !name.starts_with("Assembly-CSharp") {
+            return true;
+        }
         // Projects can use all parts of the engine.
         references.is_empty() || references.contains(name) || ["UnityEngine", "System", "mscorlib"].iter().any(|n| name.starts_with(n))
     }
@@ -218,7 +231,8 @@ impl<'a> Scope<'a> {
             }
         }
         // Builds do not contain types which the game does not use, but the project of the editor does.
-        let is_missing = |namespace: &str| !candidates.iter().any(|&id| *self.code.get(id).namespace == *namespace);
+        // The libraries in a build can also have an internal type with the same name.
+        let is_missing = |namespace: &str| !candidates.iter().any(|&id| *self.code.get(id).namespace == *namespace && self.is_visible(id));
         let is_elsewhere = public_namespaces(name).iter().any(|namespace| self.usings.contains(*namespace) && is_missing(namespace));
         if is_elsewhere && matches!(result, Meaning::Type(_)) { Meaning::Other } else { result }
     }

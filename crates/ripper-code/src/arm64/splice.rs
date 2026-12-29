@@ -9,7 +9,10 @@ use super::program::Program;
 /// The addresses of all code which was put into a method start here.
 pub const SPLICED: u64 = 1 << 60;
 const MAX_LENGTH: usize = 400;
-const MAX_TOTAL: usize = 6000;
+/// Where its parts are looked for. The start of the next function is not always known, and that one can have a table for jumps.
+const MAX_DISTANCE: usize = 4096;
+/// How many instructions are added to a method. Its own do not count, because its end is not always known.
+const MAX_ADDED: usize = 6000;
 const MAX_DEPTH: u32 = 6;
 
 /// A part of the code of a method which comes from another function
@@ -26,7 +29,8 @@ pub struct Site {
 
 /// The instructions of a function which can be reached, by their address
 fn body(program: &Program, address: u64) -> Option<Vec<Instruction>> {
-    let code = program.function(address);
+    let mut code = program.function(address);
+    code.truncate(MAX_DISTANCE);
     if !find_tables(program, &code).0.is_empty() {
         return None;
     }
@@ -70,7 +74,7 @@ pub fn splice(program: &Program, code: &mut Vec<Instruction>, functions: &BTreeS
             _ => continue,
         };
         let target = program.follow(target);
-        if !functions.contains(&target) || code.len() > MAX_TOTAL {
+        if !functions.contains(&target) || code.len() - own > MAX_ADDED {
             continue;
         }
         let outer = sites.iter().rev().find(|s| s.start < index).filter(|_| index > own).copied();

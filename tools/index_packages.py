@@ -28,6 +28,8 @@ REGISTRIES = {"unity": "https://packages.unity.com/", "openupm": "https://packag
 # How many versions of a package are read, starting with the newest, for the most common ones and for others
 VERSIONS = 32
 OTHER_VERSIONS = 10
+# How many of each main version are read too, because older versions of Unity need older packages
+MAIN_VERSIONS = 3
 
 UNITY = """
 2d.animation 2d.aseprite 2d.common 2d.ik 2d.path 2d.pixel-perfect 2d.psdimporter 2d.spriteshape 2d.tilemap.extras adaptiveperformance
@@ -257,7 +259,11 @@ def list_versions(job):
     versions = json.loads(path.read_text())
     chosen = sorted((v for v in versions if STABLE.fullmatch(v)), key=order) or sorted(versions, key=order)
     count = VERSIONS if package in COMMON else OTHER_VERSIONS
-    return registry, package, {v: versions[v] for v in chosen[-count:]}
+    of_main = {}
+    for version in chosen:
+        of_main.setdefault(order(version)[0][0], []).append(version)
+    last = {v for group in of_main.values() for v in group[-MAIN_VERSIONS:]}
+    return registry, package, {v: versions[v] for v in chosen if v in last or v in chosen[-count:]}
 
 
 def by_versions(values):

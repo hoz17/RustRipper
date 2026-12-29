@@ -13,8 +13,8 @@ use crate::il2cpp::Il2Cpp;
 use crate::metadata::Format;
 use crate::model::*;
 
-/// Methods which are longer are not read.
-const MAX_INSTRUCTIONS: usize = 4096;
+/// Methods which are longer are not read. Those which read files or build a level can have more than 4000.
+const MAX_INSTRUCTIONS: usize = 16_384;
 
 /// Places in the description of a class at runtime
 pub mod class {

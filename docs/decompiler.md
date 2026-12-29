@@ -25,7 +25,7 @@ The order is in `Decompiler::read_block` and `Decompiler::decompile` (`decompile
 | 3 | `inlined`, `library` | IL2CPP only: puts calls back for methods whose code the compiler copied |
 | 4 | `flow`, `split`, `switches` | Simplifies: removes helper variables, joins conditions, finds `switch` |
 | 5 | `structure` | Makes nested statements: `if`, loops, `try` |
-| 6 | `closures` | Puts lambda expressions and local functions back |
+| 6 | `closures` | Puts lambda expressions and local functions back, and the variables which they share |
 | 7 | `whole`, `access` | IL2CPP only: assigns whole structures instead of their fields, and uses properties instead of private fields |
 | 8 | `loops` | IL2CPP only: turns `if (n >= 1) do { … } while (i < n);` into the loop it was |
 | 9 | `polish` | Finds `for`, `foreach`, `using`, `lock`, `??`, texts with values and so on |
@@ -101,7 +101,7 @@ Known limits are in [status.md](status.md), the tools for finding errors in [dev
 
 Two parts make sure that the scripts of a whole project compile.
 
-**While the code is written.** `rules` and `conform` add what C# needs and the virtual machine does not: conversions, the class of a hidden method, full names. `needs` collects private members which other files use, so that these become `internal`. `engine` replaces members of Unity which are not public by `HiddenMember`, a small class which finds them by their names. `names` knows the public types of .NET and Unity from `data/type_names.txt`, because a short name must not mean two of them. The example `type_names` creates this file from the libraries of an editor.
+**While the code is written.** `rules` and `conform` add what C# needs and the virtual machine does not: conversions, the class of a hidden method, full names. `needs` collects private members which other files use, so that these become `internal`. `engine` replaces members of Unity which are not public by `HiddenMember`, a small class which finds them by their names. `names` knows the public types of .NET and Unity from `data/type_names.txt`, because a short name must not mean two of them. The example `type_names` creates this file from the libraries of an editor. Tools which hide names give a property and its methods different ones, so `Code::name_accessors` names the methods after the property when a game is opened.
 
 **After the export.** `repair` compiles `data/repair.cs` with the compiler of an installed editor and runs it with the .NET of the editor. This program compiles all assemblies of the project like Unity does, and changes the smallest part around each error: a value is added, a statement becomes a comment, or at last the body of a method. It repeats this up to 14 times, because a change can cause other errors. It only gets the scripts of the export and does not change others.
 

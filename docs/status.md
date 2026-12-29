@@ -1,6 +1,6 @@
 # Status
 
-State of 2026-12-28, version 0.0.10. Change this file together with the code.
+State of 2026-12-29, version 0.1.0. Change this file together with the code.
 
 ## What works
 
@@ -69,9 +69,11 @@ Versions before 0.0.7 only counted the errors of the scripts of the game itself,
 
 Of the 13 375 calls which the original code of the game has in the compared methods, 13 131 are in the exported scripts. Most of the others are in code which the compiler changed. 17 methods miss calls without a note about it.
 
+Four published games were compared with their original code after the changes for version 0.1.0. In the code of the games themselves, all methods are there, and 84 to 91 % of the calls. Most of the others are small methods of Unity such as `Mathf.Max`, which the compiler puts into the code. 71 to 83 methods in each game, which has 1 731 to 4 723 of them, contain a note about something that is missing.
+
 Unity removes members which nothing uses. If an interface or an operator needs them, the repair adds them again, and they throw an exception. Search for `not found in the game`.
 
-Two more games were tried, in which tools have hidden the names of methods and fields. Their scripts had 650 and 1 854 errors with version 0.0.7. Nearly all of them are in declarations, which the repair can only change in the cases above, so most of them stay.
+Two more games were tried, in which tools have hidden the names of methods and fields. Their scripts had 650 and 1 854 errors with version 0.0.7. Nearly all of them are in declarations, which the repair can only change in the cases above, so most of them stay. Since version 0.1.0, properties get their names back if only their methods have hidden names, and no type gets the name `_`, which broke all lines with `_ = value`. In a game with one such library, 352 errors before the repair became 97.
 
 "Without gaps" means that each instruction was understood. It does not mean that the C# code is right.
 

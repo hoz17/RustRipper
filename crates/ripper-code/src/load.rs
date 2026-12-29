@@ -79,6 +79,7 @@ impl GameSource {
             let binary = Binary::read(binary.clone()).map_err(|e| e.within(path))?;
             let il2cpp = Il2Cpp::new(binary, metadata)?;
             let mut code = il2cpp.to_code();
+            code.name_accessors();
             for assembly in &mut code.assemblies {
                 assembly.is_engine = ripper_core::assemblies::engine_assembly(&assembly.name, game.version).is_some();
             }
@@ -88,7 +89,9 @@ impl GameSource {
             bail!("the game has no code which can be read");
         }
         let mut dotnet = DotNet::read(&game.code.assemblies);
-        Ok(Self { code: Arc::new(dotnet.to_code()), origin: Origin::DotNet(dotnet) })
+        let mut code = dotnet.to_code();
+        code.name_accessors();
+        Ok(Self { code: Arc::new(code), origin: Origin::DotNet(dotnet) })
     }
 
     /// Finds the packages of an installed editor which can replace a part of the code. The editor must have the same version

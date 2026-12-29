@@ -84,8 +84,14 @@ pub fn write_type_for(
             needs.add(own);
             writer.widened = needs.start(id);
         }
+        let known = writer.writer.scope.usings.len();
         writer.writer.text.clear();
         writer.write_file(id);
+        // What other files need can add types of the compiler, whose attributes are in one more namespace.
+        if is_last && writer.writer.scope.usings.len() > known {
+            writer.writer.text.clear();
+            writer.write_file(id);
+        }
     }
     let mut usings: Vec<&Arc<str>> = writer.writer.scope.usings.iter().collect();
     // Namespaces of .NET come first.
@@ -1194,5 +1200,90 @@ namespace Game
 }
 ";
         assert_eq!(text, expected);
+    }
+
+    #[test]
+    fn types_do_not_get_the_name_of_a_discard() {
+        assert_eq!(["", "-", "_`1", "_a"].map(|name| identifier(short_name(name))), ["__", "__", "__", "_a"]);
+    }
+
+    #[test]
+    fn scripts_without_a_definition_see_all_assemblies() {
+        let mut code = code();
+        code.assemblies[1].name = "Assembly-CSharp".into();
+        // The build only mentions the assemblies which the code uses.
+        code.assemblies[1].references = vec!["Something".into()];
+        let text = write_type(&code, &NameIndex::new(&code), None, 2);
+        assert!(text.contains("public Engine.Color a;") && text.contains("public Other.Color other;"), "{text}");
+    }
+
+    #[test]
+    fn internal_types_do_not_hide_those_of_the_editor() {
+        let mut code = code();
+        let types =
+            [("UnityEngine", "Debug", type_flags::PUBLIC), ("System.Diagnostics", "Debug", 0), ("System.Diagnostics", "Stopwatch", 1)];
+        code.types.truncate(2);
+        code.types.extend(types.map(|(namespace, name, flags)| TypeDef {
+            namespace: namespace.into(),
+            name: name.into(),
+            flags,
+            ..Default::default()
+        }));
+        let field = |name: &str, of| Field {
+            name: name.into(),
+            flags: 6,
+            field_type: Type::Class(of),
+            is_volatile: false,
+            constant: None,
+            offset: None,
+            attributes: Vec::new(),
+        };
+        let fields = vec![field("log", 2), field("watch", 4)];
+        code.types.push(TypeDef { assembly: 1, name: "Game".into(), flags: type_flags::PUBLIC, fields, ..Default::default() });
+        (code.assemblies[0].types, code.assemblies[1].types) = (0..5, 5..6);
+        code.index_names();
+        let text = write_type(&code, &NameIndex::new(&code), None, 5);
+        assert!(text.contains("public UnityEngine.Debug log;"), "{text}");
+    }
+
+    #[test]
+    fn accessors_get_the_names_of_their_properties() {
+        let mut code = code();
+        let method = |name: &str| Method {
+            name: name.into(),
+            flags: 6,
+            implementation: 0,
+            return_type: Type::STRING,
+            parameters: Vec::new(),
+            generic_parameters: Vec::new(),
+            attributes: Vec::new(),
+            return_attributes: Vec::new(),
+            overrides: Vec::new(),
+            import: None,
+            body: Body::None,
+        };
+        let property = |name: &str, getter| Property {
+            name: name.into(),
+            property_type: Type::STRING,
+            getter: Some(getter),
+            setter: None,
+            attributes: Vec::new(),
+        };
+        let definition = &mut code.types[2];
+        let value = Parameter { name: "p0".into(), flags: 0, parameter_type: Type::STRING, default: None, attributes: Vec::new() };
+        let setter = Method { parameters: vec![value], ..method("_d") };
+        definition.methods = vec![method("_a"), method("get_Size"), method("Engine.IShape.get_Name"), method("get_Other"), setter];
+        definition.properties = vec![property("_b", 0), property("_c", 1), property("Engine.IShape.Name", 2), property("Other", 3)];
+        definition.properties[0].setter = Some(4);
+        code.name_accessors();
+        let definition = code.get(2);
+        let methods: Vec<&str> = definition.methods.iter().map(|m| &*m.name).collect();
+        let properties: Vec<&str> = definition.properties.iter().map(|p| &*p.name).collect();
+        assert_eq!(methods, ["get__b", "get_Size", "Engine.IShape.get_Name", "get_Other", "set__b"]);
+        assert_eq!(&*definition.methods[4].parameters[0].name, "value");
+        assert_eq!(properties, ["_b", "Size", "Engine.IShape.Name", "Other"]);
+        // The code of .NET assemblies looks for the old name.
+        let id = |index| MethodId { owner: 2, index };
+        assert!(code.is_called(id(0), "_a") && !code.is_called(id(0), "get__b") && code.is_called(id(1), "get_Size"));
     }
 }

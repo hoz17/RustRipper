@@ -912,6 +912,12 @@ impl Lifter<'_, '_> {
                     object => {
                         let object = self.expect(&object, &owner)?;
                         if is_constructor && object != Expr::This {
+                            let of = self.known_type(&object);
+                            if of != owner && self.derives(&of, &owner) {
+                                // The same after the inlined constructor has set fields. `new` already does all of it.
+                                self.clear_changed();
+                                return Ok(());
+                            }
                             return Err(gap("a constructor for an existing object"));
                         }
                         values.push(object);

@@ -24,7 +24,8 @@ use crate::model::*;
 
 /// More are only needed if something goes back and forth.
 const MAX_ROUNDS: usize = 60;
-const MAX_BLOCKS: usize = 3000;
+const MAX_BLOCKS: usize = 20_000;
+
 /// `RIPPER_TRACE=1` prints the values of all instructions.
 fn is_traced() -> bool {
     static IS_TRACED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -180,6 +181,8 @@ pub struct Lifter<'a, 'c> {
     /// All values of the variables at the start of the blocks
     seen_sources: HashMap<(usize, Location), Vec<Expr>>,
 
+    /// The blocks which lead to each block in this round. Looking for them in all blocks takes too long in large methods.
+    leading: Vec<BTreeSet<usize>>,
     pub block: usize,
     pub state: State,
     pub statements: Block,
@@ -295,6 +298,7 @@ fn lift_code<'a>(
         shared: HashMap::new(),
         seen_sources: HashMap::new(),
         block: 0,
+        leading: Vec::new(),
         state: State::default(),
         statements: Vec::new(),
         refined: HashMap::new(),
@@ -347,12 +351,17 @@ impl<'a> Lifter<'a, '_> {
             self.gaps.clear();
             self.mixed.clear();
             self.begins.clear();
+            self.leading = vec![BTreeSet::new(); self.flow.blocks.len()];
             let mut finished: Vec<Option<Finished>> = self.flow.blocks.iter().map(|_| None).collect();
             let mut entries: Vec<Option<State>> = vec![None; self.flow.blocks.len()];
             for block in self.flow.order.clone() {
                 let Some(state) = self.enter(block, &start, &finished) else { continue };
                 entries[block] = Some(state.clone());
-                finished[block] = Some(self.run_block(block, state));
+                let result = self.run_block(block, state);
+                for target in result.exit.targets().iter().copied().chain(self.flow.blocks[block].pad) {
+                    self.leading[target].insert(block);
+                }
+                finished[block] = Some(result);
             }
             if !self.check(&start, &entries, &finished) {
                 return self.finish(&start, finished);
@@ -494,7 +503,8 @@ impl<'a> Lifter<'a, '_> {
         if block == 0 {
             result.push((START, start));
         }
-        for (index, other) in finished.iter().enumerate() {
+        for &index in &self.leading[block] {
+            let other = &finished[index];
             if let Some(other) = other
                 && other.exit.targets().contains(&block)
             {

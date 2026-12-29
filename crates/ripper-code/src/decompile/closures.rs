@@ -20,6 +20,11 @@ pub fn is_closure(code: &Code, of: &Type) -> bool {
     name.starts_with("<>c__DisplayClass") || name.starts_with('<') && name.contains("__AnonStorey")
 }
 
+/// Whether a shared variable is the object of the method
+fn is_this(name: &str) -> bool {
+    matches!(name, "<>4__this" | "$this" | "<>f__this")
+}
+
 pub fn is_local_function(name: &str) -> bool {
     name.starts_with('<') && name.contains(">g__")
 }
@@ -90,6 +95,38 @@ fn separate_values(context: &Context, block: &mut Block) {
     });
 }
 
+/// Local functions share variables in a structure, of which a method has only one. Compilers keep copies of it at several places
+/// in the stack, which would become different variables.
+fn join_copies(context: &Context, block: &mut Block) {
+    let code = context.code;
+    let mut first: Vec<(Type, VarId)> = Vec::new();
+    let mut copies: HashMap<VarId, VarId> = HashMap::new();
+    let usages = count_variables(block, context.variables.len());
+    for (variable, _) in usages.iter().enumerate().filter(|(_, count)| **count > 0) {
+        let variable = variable as VarId;
+        let of = context.variable_type(variable);
+        if context.is_parameter(variable) || !code.is_value_type(&of) || !is_closure(code, &of) {
+            continue;
+        }
+        match first.iter().find(|(known, _)| *known == of) {
+            Some((_, original)) => drop(copies.insert(variable, *original)),
+            None => first.push((of, variable)),
+        }
+    }
+    if copies.is_empty() {
+        return;
+    }
+    transform_block(block, &mut |part| {
+        if let Expr::Variable(variable) = part
+            && let Some(original) = copies.get(variable)
+        {
+            *variable = *original;
+        }
+    });
+    let is_same = |s: &Stmt| variable_assignment(s).is_some_and(|(v, value)| *value == Expr::Variable(v));
+    transform_lists(block, &mut |list| list.retain(|s| !is_same(s)));
+}
+
 impl<'a, 'b> Closures<'a, 'b> {
     pub fn new(decompiler: &'a Decompiler, context: &'b mut Context<'a>) -> Self {
         let owner = context.owner.clone();
@@ -98,6 +135,7 @@ impl<'a, 'b> Closures<'a, 'b> {
 
     /// Puts all lambda expressions and local functions into the code of a method.
     pub fn run(mut self, block: &mut Block) {
+        join_copies(self.context, block);
         self.expand(block);
         for (_, function) in std::mem::take(&mut self.functions) {
             block.push(Stmt::LocalFunction(function));
@@ -310,6 +348,11 @@ impl<'a, 'b> Closures<'a, 'b> {
                 let Stmt::Expr(Expr::Assign(None, target, value)) = statement else { return true };
                 let Expr::Field(Some(object), field) = &**target else { return true };
                 let Some(object) = is_object(self.context, object) else { return true };
+                // It can only be the object of the method, also if the value comes from a copy.
+                if is_this(&field.name) && is_pure(value) {
+                    variables.insert((object, field.name.clone()), Expr::This);
+                    return false;
+                }
                 match **value {
                     Expr::This => {
                         variables.insert((object, field.name.clone()), Expr::This);
@@ -327,7 +370,7 @@ impl<'a, 'b> Closures<'a, 'b> {
             let Some(object) = is_object(self.context, object) else { return };
             let context = &mut *self.context;
             let value = variables.entry((object, field.name.clone())).or_insert_with(|| {
-                if matches!(&*field.name, "<>4__this" | "$this" | "<>f__this") {
+                if is_this(&field.name) {
                     return Expr::This;
                 }
                 let name = original_name(&field.name).to_owned();
@@ -398,5 +441,22 @@ mod tests {
         let mut block = old.clone();
         separate_values(&context, &mut block);
         assert_eq!(block, old);
+    }
+
+    #[test]
+    fn copies_of_shared_variables_are_joined() {
+        let mut code = Code::default();
+        for kind in [Kind::Struct, Kind::Class] {
+            code.types.push(TypeDef { name: "<>c__DisplayClass1_0".into(), kind, ..Default::default() });
+        }
+        let variable =
+            |of: TypeId| Variable { name: String::new(), var_type: Type::Class(of), is_temporary: false, reference: ReferenceKind::Ref };
+        let variables = vec![variable(0), variable(0), variable(1), variable(1)];
+        let context = Context { code: &code, owner: Type::OBJECT, variables, parameters: 0 };
+        let assign = |to, from| Stmt::Expr(Expr::Assign(None, Box::new(Expr::Variable(to)), Box::new(Expr::Variable(from))));
+        let mut block = vec![Stmt::Expr(Expr::Variable(0)), assign(1, 0), Stmt::Expr(Expr::Variable(1)), assign(3, 2)];
+        join_copies(&context, &mut block);
+        // Objects of a class can be different ones.
+        assert_eq!(block, [Stmt::Expr(Expr::Variable(0)), Stmt::Expr(Expr::Variable(0)), assign(3, 2)]);
     }
 }

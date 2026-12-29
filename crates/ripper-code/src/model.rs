@@ -3,6 +3,8 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
+use crate::ast::MethodId;
+
 /// The position of a type in `Code`.
 pub type TypeId = u32;
 
@@ -15,6 +17,8 @@ pub struct Code {
     names: HashMap<(Arc<str>, Arc<str>), Vec<TypeId>>,
     /// Pairs of an assembly and another one which can use its internal members
     friends: OnceLock<HashSet<(u32, u32)>>,
+    /// The names in the files of the game, for methods which have got another one
+    former_names: HashMap<MethodId, Arc<str>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -437,6 +441,44 @@ impl Code {
                 self.names.entry((definition.namespace.clone(), definition.name.clone())).or_default().push(id as TypeId);
             }
         }
+    }
+
+    /// Gives the methods of properties and events the names which C# expects. Tools which hide names change them on their own.
+    pub fn name_accessors(&mut self) {
+        for (owner, definition) in self.types.iter_mut().enumerate() {
+            let methods = &mut definition.methods;
+            let mut fit = |name: &mut Arc<str>, accessors: [(&str, Option<u32>); 2]| {
+                let known = || accessors.iter().filter_map(|(prefix, index)| Some((*prefix, (*index)?)));
+                // The name of an interface can be in front, and `get_` is behind it then.
+                if name.contains('.') || known().any(|(_, index)| methods.get(index as usize).is_none_or(|m| m.name.contains('.'))) {
+                    return;
+                }
+                // If one of the methods still has a usual name, others know it by that name. So the property gets it.
+                let usual = known().find_map(|(prefix, index)| methods[index as usize].name.strip_prefix(prefix));
+                if let Some(usual) = usual.filter(|usual| !usual.is_empty() && **usual != **name) {
+                    *name = usual.into();
+                }
+                for (prefix, index) in known() {
+                    let method = &mut methods[index as usize];
+                    // The language has a fixed name for the new value.
+                    if let Some(value) = method.parameters.last_mut().filter(|_| prefix != "get_") {
+                        value.name = "value".into();
+                    }
+                    if method.name.strip_prefix(prefix) != Some(&**name) {
+                        let former = std::mem::replace(&mut method.name, format!("{prefix}{name}").into());
+                        self.former_names.insert(MethodId { owner: owner as TypeId, index }, former);
+                    }
+                }
+            };
+            definition.properties.iter_mut().for_each(|p| fit(&mut p.name, [("get_", p.getter), ("set_", p.setter)]));
+            definition.events.iter_mut().for_each(|e| fit(&mut e.name, [("add_", e.adder), ("remove_", e.remover)]));
+        }
+    }
+
+    /// Whether the files of the game use a name for a method
+    pub fn is_called(&self, id: MethodId, name: &str) -> bool {
+        let former = self.former_names.get(&id);
+        **former.unwrap_or(&self.types[id.owner as usize].methods[id.index as usize].name) == *name
     }
 
     /// Whether an assembly gives another one access to its internal members. The attributes must be known before the first call.

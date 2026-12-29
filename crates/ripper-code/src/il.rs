@@ -421,7 +421,7 @@ fn find_method(code: &Code, owner: &Type, name: &str, signature: &MethodSignatur
         let of = current?;
         let id = code.definition(&of)?;
         let is_similar = |method: &&(usize, &Method)| {
-            *method.1.name == *name
+            code.is_called(MethodId { owner: id, index: method.0 as u32 }, name)
                 && method.1.parameters.len() == signature.parameters.len()
                 && method.1.generic_parameters.len() == signature.generic_count as usize
         };

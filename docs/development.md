@@ -36,7 +36,7 @@ The pictures in `docs/images` show a public sample game, never a private one. Th
 
 ### List of packages
 
-`tools/index_packages.py` writes `crates/ripper-code/data/packages.json.gz`, the names in the code of packages by which `registry` recognizes them. It asks the registries of Unity and OpenUPM for the newest versions of the packages which are listed at its beginning and of everything they need, and keeps what it has read in `target/packages`. The first time takes about 15 minutes and downloads several gigabytes. Add a package there if many games use it.
+`tools/index_packages.py` writes `crates/ripper-code/data/packages.json.gz`, the names in the code of packages by which `registry` recognizes them. It asks the registries of Unity and OpenUPM for the newest versions of the packages which are listed at its beginning and of everything they need, and for the last ones of each main version, because older versions of Unity need these. It keeps what it has read in `target/packages`. The first time takes about 15 minutes and downloads several gigabytes. Add a package there if many games use it.
 
 ## Before a commit
 
