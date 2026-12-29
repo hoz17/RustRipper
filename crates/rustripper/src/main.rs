@@ -9,6 +9,8 @@ mod language;
 mod preferences;
 #[cfg(feature = "screenshots")]
 mod screenshots;
+mod search;
+mod search_panel;
 mod settings_window;
 mod theme;
 mod tree;

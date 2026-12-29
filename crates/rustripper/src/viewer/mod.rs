@@ -23,6 +23,7 @@ use ripper_core::yaml::guid_text;
 use crate::highlight::Language;
 use crate::language::{Words, number, size};
 use crate::preferences::ViewOptions;
+use crate::search::Place;
 use crate::theme::Palette;
 use audio::{AudioView, SoundInfo, Speaker};
 use image::ImageView;
@@ -85,6 +86,8 @@ pub struct FileView {
     pub file: usize,
     pub tab: Tab,
     pub tabs: Vec<Tab>,
+    /// A place in the content, which is shown as soon as the content is there
+    target: Option<Place>,
     states: HashMap<Tab, State>,
 }
 
@@ -113,7 +116,13 @@ impl FileView {
             tabs.push(Tab::Meta);
         }
         tabs.push(Tab::Info);
-        Self { file, tab: tabs[0], tabs, states: HashMap::new() }
+        Self { file, tab: tabs[0], tabs, target: None, states: HashMap::new() }
+    }
+
+    /// Shows a place in the content.
+    pub fn go_to(&mut self, place: Place) {
+        self.tab = Tab::Source;
+        self.target = Some(place);
     }
 
     /// The text which is shown now.
@@ -151,6 +160,11 @@ impl FileView {
                 Err(TryRecvError::Disconnected) => *state = State::Failed("the content could not be read".to_owned()),
                 Err(TryRecvError::Empty) => {}
             }
+        }
+        if let (Tab::Source, State::Ready(View::Text(view))) = (tab, &mut *state)
+            && let Some(place) = self.target.take()
+        {
+            view.mark(&place);
         }
         match state {
             State::Loading(_) => {
@@ -240,6 +254,18 @@ fn show_font(ui: &mut Ui, family: &FontFamily) {
     });
 }
 
+/// The content of a file, or its bytes if it is not a text
+pub fn source(project: &Project, index: usize) -> Result<Result<String, Bytes>, String> {
+    if project.files[index].kind == FileKind::Sprite {
+        return project.yaml(index).map(Ok).map_err(|e| e.to_string());
+    }
+    let data = project.content(index).map_err(|e| e.to_string())?;
+    Ok(match String::from_utf8(data.to_vec()) {
+        Ok(content) if !content.contains('\0') => Ok(content),
+        _ => Err(data),
+    })
+}
+
 fn load(project: &Project, index: usize, tab: Tab) -> Result<Data, String> {
     let file = &project.files[index];
     let text = |text: String, language| Ok(Data::Text(TextView::new(text, language)));
@@ -247,12 +273,11 @@ fn load(project: &Project, index: usize, tab: Tab) -> Result<Data, String> {
         Tab::Meta => return text(project.meta(index), Language::Yaml),
         Tab::Info => return text(details(project, index), Language::Yaml),
         Tab::Hierarchy => return text(ripper_core::outline::outline(&project.game, &file.objects), Language::Plain),
-        Tab::Source if file.kind == FileKind::Sprite => return text(project.yaml(index).map_err(|e| e.to_string())?, Language::Yaml),
         Tab::Source => {
-            let data = project.content(index).map_err(|e| e.to_string())?;
-            return match String::from_utf8(data.to_vec()) {
-                Ok(content) if !content.contains('\0') => text(content, Language::from_path(&file.path)),
-                _ => Ok(Data::Bytes(data)),
+            let language = if file.kind == FileKind::Sprite { Language::Yaml } else { Language::from_path(&file.path) };
+            return match source(project, index)? {
+                Ok(content) => text(content, language),
+                Err(data) => Ok(Data::Bytes(data)),
             };
         }
         Tab::Interface => {

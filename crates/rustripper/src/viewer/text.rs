@@ -2,12 +2,15 @@
 
 use std::ops::Range;
 
-use eframe::egui::{self, Align, Color32, FontId, Key, Rect, Sense, Ui, Vec2, pos2, text::LayoutJob, text::TextFormat, vec2};
+use eframe::egui::{
+    self, Align, Color32, FontId, Key, Rect, Sense, Ui, Vec2, pos2, text::CCursor, text::LayoutJob, text::TextFormat, vec2,
+};
 
 use crate::highlight::{Language, LineState, Token, highlight};
 use crate::icons::{self, Symbol};
 use crate::language::Words;
 use crate::preferences::ViewOptions;
+use crate::search::Place;
 use crate::theme::Palette;
 use crate::viewer::takes_keys;
 
@@ -22,6 +25,10 @@ pub struct TextView {
     current: usize,
     is_searching: bool,
     scroll_to: Option<usize>,
+    /// A line and the bytes in it which another part of the window has found
+    marked: Option<(usize, Range<usize>)>,
+    /// The number of the letter which has to be visible after scrolling
+    column: Option<usize>,
     selection: Option<(usize, usize)>,
     longest: usize,
 }
@@ -58,6 +65,8 @@ impl TextView {
             current: 0,
             is_searching: false,
             scroll_to: None,
+            marked: None,
+            column: None,
             selection: None,
             longest,
         }
@@ -75,6 +84,27 @@ impl TextView {
 
     pub fn start_search(&mut self) {
         self.is_searching = true;
+    }
+
+    /// Shows and marks a place which was found in the content.
+    pub fn mark(&mut self, place: &Place) {
+        let found = &place.preview[place.marked.clone()];
+        let text = |line: usize| &self.text[self.lines[line].0.clone()];
+        // The preview has no spaces before the text.
+        let is_there = |rest: &str| rest.starts_with(found) || rest.trim_start().starts_with(found);
+        let is_same = place.line < self.lines.len() && text(place.line).get(place.range.start..).is_some_and(is_there);
+        let (line, range) = if is_same {
+            (place.line, place.range.clone())
+        } else {
+            // Scripts get more members when other ones need them, so the place can be in another line now.
+            let others = (0..self.lines.len()).filter_map(|line| Some((line, text(line).find(found)?)));
+            let Some((line, start)) = others.min_by_key(|&(line, _)| line.abs_diff(place.line)) else { return };
+            (line, start..start + found.len())
+        };
+        self.column = Some(text(line)[..range.start].chars().count().min(self.longest));
+        self.scroll_to = Some(line);
+        self.selection = None;
+        self.marked = Some((line, range));
     }
 
     fn find(&mut self) {
@@ -153,6 +183,10 @@ impl TextView {
         let mut area = egui::ScrollArea::both().auto_shrink(false).id_salt("text");
         if let Some(line) = self.scroll_to.take() {
             area = area.vertical_scroll_offset((line as f32 * height - ui.available_height() / 2.0).max(0.0));
+            if let Some(column) = self.column.take() {
+                let (x, visible) = (numbers + width * column as f32, ui.available_width());
+                area = area.horizontal_scroll_offset(if x > visible * 0.8 { x - visible / 2.0 } else { 0.0 });
+            }
         }
         let content_width = numbers + 20.0 + width * self.longest as f32;
         let mut hovered_line = None;
@@ -175,6 +209,16 @@ impl TextView {
                 }
                 let job = self.layout(line, &font, palette);
                 let galley = painter.layout_job(job);
+                if let Some((_, range)) = self.marked.as_ref().filter(|marked| marked.0 == line) {
+                    let text = &self.text[self.lines[line].0.clone()];
+                    let x = |byte: usize| {
+                        let letters = text.get(..byte).unwrap_or(text).chars().count();
+                        galley.pos_from_cursor(CCursor::new(letters)).left() + rect.left() + numbers
+                    };
+                    let place = Rect::from_x_y_ranges(x(range.start)..=x(range.end), rect.y_range());
+                    painter.rect_filled(rect, 0.0, palette.hover);
+                    painter.rect_filled(place, 2.0, palette.match_background);
+                }
                 painter.galley(pos2(rect.left() + numbers, rect.top() + 1.5), galley, palette.text);
                 if options.has_line_numbers {
                     // The numbers stay in place when the text is moved to the side.
@@ -195,6 +239,7 @@ impl TextView {
                 }
                 if response.clicked() || response.drag_started() {
                     response.request_focus();
+                    self.marked = None;
                     let is_extended = ui.input(|i| i.modifiers.shift);
                     self.selection = match self.selection {
                         Some((start, _)) if is_extended => Some((start, line)),
@@ -322,6 +367,20 @@ mod tests {
         let view = TextView::new("a\r\nb\n\nc\n".to_owned(), Language::Plain);
         let lines: Vec<&str> = view.lines.iter().map(|(r, _)| &view.text[r.clone()]).collect();
         assert_eq!(lines, ["a", "b", "", "c"]);
+    }
+
+    #[test]
+    fn places_are_found_again_after_changes() {
+        let mut view = TextView::new("int b;\nint a;\n\n\n  int b;".to_owned(), Language::Plain);
+        let mut mark = |line, start: usize| {
+            view.mark(&Place { line, range: start..start + 1, preview: "b".to_owned(), marked: 0..1 });
+            view.marked.clone()
+        };
+        assert_eq!(mark(0, 4), Some((0, 4..5)));
+        assert_eq!(mark(3, 4), Some((4, 6..7)));
+        assert_eq!(mark(90, 4), Some((4, 6..7)));
+        view.mark(&Place { line: 1, range: 0..1, preview: "x".to_owned(), marked: 0..1 });
+        assert_eq!(view.marked, Some((4, 6..7)));
     }
 
     #[test]

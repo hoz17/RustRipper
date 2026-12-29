@@ -31,6 +31,18 @@ To find files, write a part of the path into the field above the tree. The funne
 | Prefabs and scenes with a user interface | The tab *Interface* draws the screen with its images, texts, layouts and masks. What scripts and effects add while the game runs is missing, so lists can be empty and texts can be examples. If everything is hidden until an animation starts, it is shown anyway. |
 | Other assets | The text which is written into the project |
 
+### Search in all files
+
+The magnifying glass at the left edge, or Ctrl+Shift+F, opens the search. It finds text in the names of all files and in the content of those which are text: scripts, shaders, prefabs, scenes and other assets. The two sheets of paper above it, or Ctrl+Shift+E, lead back to the tree.
+
+| Button in the field | Keys | Meaning |
+|---|---|---|
+| Aa | Alt+C | Match case |
+| ab | Alt+W | Match whole words |
+| .* | Alt+R | The text is a regular expression in the [syntax of Rust](https://docs.rs/regex/latest/regex/#syntax). It is used for each line on its own. |
+
+A click on a line shows it in the file. The arrow keys move through the results after a click. The first search takes longer, because it creates the code of all scripts. Later ones use the same texts again. At most 20 000 places are shown.
+
 ### Keys
 
 | Keys | Action |
@@ -39,10 +51,12 @@ To find files, write a part of the path into the field above the tree. The funne
 | Ctrl+Shift+O | Open a folder |
 | Ctrl+E | Export the whole project |
 | Ctrl+P | Go to file |
+| Ctrl+Shift+F | Search in all files |
+| Ctrl+Shift+E | Show the tree of files |
 | Ctrl+, | Settings |
 | Ctrl++, Ctrl+-, Ctrl+0 | Size of the interface |
 | Alt+Left, Alt+Right | Previous and next file, also with the side buttons of the mouse |
-| Arrows, Page Up, Page Down, Home, End, Enter | Move in the tree |
+| Arrows, Page Up, Page Down, Home, End, Enter | Move in the tree. The arrows, Page Up and Page Down also work in the results of the search. |
 | Ctrl+F | Find in the file. Enter and Shift+Enter go to the next and the previous place, Esc closes the search. |
 | Ctrl+A, Ctrl+C | Select and copy lines |
 | Space | Play or pause a sound or video |

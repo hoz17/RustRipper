@@ -124,6 +124,18 @@ Bên trái là cây thư mục của project Unity, giống trang duyệt file c
 | Prefab và scene có UI | Thẻ *Giao diện* vẽ màn hình như trong game: ảnh, chữ, bố cục, mặt nạ. Phần do script hoặc hiệu ứng tạo ra lúc chạy thì không có |
 | Asset khác | Nội dung dạng văn bản sẽ được ghi vào project |
 
+### Tìm trong mọi file
+
+Bấm biểu tượng kính lúp ở mép trái, hoặc Ctrl+Shift+F. Ô tìm kiếm tìm trong tên của mọi file và trong nội dung các file dạng văn bản: script, shader, prefab, scene và asset khác. Bấm biểu tượng hai tờ giấy phía trên, hoặc Ctrl+Shift+E, để quay lại cây thư mục.
+
+| Nút trong ô | Phím | Ý nghĩa |
+|---|---|---|
+| Aa | Alt+C | Phân biệt chữ hoa, chữ thường |
+| ab | Alt+W | Khớp cả từ |
+| .* | Alt+R | Dùng biểu thức chính quy theo [cú pháp của Rust](https://docs.rs/regex/latest/regex/#syntax), áp dụng cho từng dòng |
+
+Bấm vào một dòng kết quả để mở file ngay tại dòng đó. Sau khi bấm, có thể dùng phím mũi tên để đi qua các kết quả. Lần tìm đầu tiên lâu hơn vì app phải tạo code của mọi script, các lần sau dùng lại nội dung đó. App hiện tối đa 20 000 chỗ.
+
 ### Phím tắt
 
 | Phím | Tác dụng |
@@ -132,6 +144,8 @@ Bên trái là cây thư mục của project Unity, giống trang duyệt file c
 | Ctrl+Shift+O | Mở thư mục |
 | Ctrl+E | Xuất toàn bộ project |
 | Ctrl+P | Tìm file |
+| Ctrl+Shift+F | Tìm trong mọi file |
+| Ctrl+Shift+E | Hiện cây thư mục |
 | Ctrl+, | Mở cài đặt |
 | Ctrl++, Ctrl+-, Ctrl+0 | Đổi cỡ giao diện |
 | Alt+Trái, Alt+Phải | File trước, file sau (dùng được cả nút bên của chuột) |

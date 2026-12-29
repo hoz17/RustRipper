@@ -162,6 +162,10 @@ impl Tree {
         self.update_rows();
     }
 
+    pub fn node_with_file(&self, file: usize) -> Option<usize> {
+        self.nodes.iter().position(|n| n.file == Some(file))
+    }
+
     #[cfg(feature = "screenshots")]
     pub fn node_with_path(&self, path: &str) -> Option<usize> {
         self.nodes.iter().position(|n| n.path == path)

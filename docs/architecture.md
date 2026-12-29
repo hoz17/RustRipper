@@ -66,6 +66,7 @@ The window uses [egui](https://github.com/emilk/egui), which draws everything ag
 - `app.rs` opens games in another thread and shows `Progress`.
 - `viewer/mod.rs` loads the content of a file in another thread. The viewers in `viewer/` only draw it.
 - `export_window.rs` writes in another thread, which can be cancelled.
+- `search.rs` finds text in all files with several threads, and `search_panel.rs` shows the results. The texts are kept, because creating them takes nearly all of the time.
 - `settings_window.rs` changes the `Preferences`. `App::apply_preferences` notices changes, uses them and saves the file, so nothing else has to.
 - `update.rs` finds and installs new versions. It uses the functions of Windows for downloads, because the libraries for encrypted connections in Rust need a C compiler. The files are replaced by the thread of the window, so closing the window cannot stop this in the middle.
 

@@ -201,6 +201,40 @@ pub fn toggle_button(ui: &mut Ui, symbol: Symbol, hint: &str, active: Option<Col
     if hint.is_empty() { response } else { response.on_hover_text(hint) }
 }
 
+/// The two parts of the window which can be at its left side
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Activity {
+    Files,
+    Search,
+}
+
+/// A large symbol at the left edge of the window, which opens one of the parts beside it
+pub fn activity(ui: &mut Ui, activity: Activity, hint: &str, is_active: bool, palette: &Palette) -> Response {
+    let width = ui.available_width();
+    let (rect, response) = ui.allocate_exact_size(vec2(width, width), Sense::click());
+    let (painter, center) = (ui.painter(), rect.center());
+    if is_active {
+        painter.rect_filled(Rect::from_min_size(rect.min, vec2(2.5, rect.height())), 0.0, palette.accent);
+    }
+    let stroke = Stroke::new(1.6, if is_active || response.hovered() { palette.strong } else { palette.muted });
+    let line = |points: &[(f32, f32)]| {
+        painter.add(Shape::line(points.iter().map(|&(x, y)| center + vec2(x, y)).collect(), stroke));
+    };
+    match activity {
+        Activity::Files => {
+            painter.rect_stroke(Rect::from_min_max(center + vec2(-9.0, -4.0), center + vec2(3.0, 10.0)), 1.5, stroke, StrokeKind::Middle);
+            line(&[(-4.0, -4.0), (-4.0, -10.0), (4.5, -10.0), (9.0, -5.5), (9.0, 5.0), (3.0, 5.0)]);
+            line(&[(4.5, -10.0), (4.5, -5.5), (9.0, -5.5)]);
+        }
+        Activity::Search => {
+            painter.circle_stroke(center + vec2(2.0, -2.0), 6.8, stroke);
+            line(&[(-3.0, 3.0), (-9.0, 9.0)]);
+        }
+    }
+    response.widget_info(|| eframe::egui::WidgetInfo::labeled(eframe::egui::Role::Button, ui.is_enabled(), hint));
+    response.on_hover_text(hint)
+}
+
 /// The logo, which `tools/logo.py` draws
 pub fn logo_pixels() -> egui::IconData {
     eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/logo.png")).expect("the logo is a valid image")

@@ -10,9 +10,10 @@ use ripper_core::options::OpenOptions;
 use ripper_core::project::Project;
 
 use crate::export_window::{ExportWindow, kind_name};
-use crate::icons::{self, Symbol};
+use crate::icons::{self, Activity, Symbol};
 use crate::language::{Words, number};
 use crate::preferences::{KINDS, Preferences, ViewOptions};
+use crate::search_panel::{SearchAction, SearchPanel};
 use crate::settings_window::{Outcome, Page, SettingsWindow};
 use crate::theme::{self, Palette};
 use crate::tree::{ROOT, Tree, TreeAction, TreeTexts, kind_counts};
@@ -46,6 +47,9 @@ struct Opened {
     history: Vec<usize>,
     /// The place in the history, which is not at the end after going back.
     place: usize,
+    /// What is at the left side of the window
+    activity: Activity,
+    search: SearchPanel,
 }
 
 struct Loading {
@@ -106,7 +110,7 @@ impl App {
     /// Selects a file or folder. An empty path means the whole project. `export` and `settings` open those windows,
     /// `exported` shows the end of an export, and
     /// `filter` shows only one kind of files. `update` shows a version which does not exist, `download` installs a real one,
-    /// and `restart` starts it.
+    /// and `restart` starts it. `search:` with a text finds it, and `result` opens a row of the results.
     #[cfg(feature = "screenshots")]
     pub fn go_to(&mut self, ctx: &egui::Context, path: &str, tab: usize) -> bool {
         match path {
@@ -126,6 +130,16 @@ impl App {
         let Some(opened) = &mut self.opened else { return false };
         if path == "filter" {
             opened.tree.kinds = vec![KINDS[tab.min(KINDS.len() - 1)].0];
+            return true;
+        }
+        if let Some(text) = path.strip_prefix("search:") {
+            opened.activity = Activity::Search;
+            opened.search.look_for(text, tab);
+            return true;
+        }
+        if path == "result" {
+            let action = opened.search.choose(tab);
+            action.into_iter().for_each(|action| opened.follow(action));
             return true;
         }
         if matches!(path, "export" | "exported") {
@@ -153,7 +167,7 @@ impl App {
 
     #[cfg(feature = "screenshots")]
     pub fn is_loading(&self) -> bool {
-        self.loading.is_some() || self.updater.is_waiting()
+        self.loading.is_some() || self.updater.is_waiting() || self.opened.as_ref().is_some_and(|opened| opened.search.is_running())
     }
 
     fn receive(&mut self) {
@@ -175,6 +189,8 @@ impl App {
                     view: None,
                     history: vec![ROOT],
                     place: 0,
+                    activity: Activity::Files,
+                    search: SearchPanel::default(),
                 });
             }
             Err(_) if loading.progress.is_cancelled() => {}
@@ -397,6 +413,16 @@ impl App {
         } else if pressed(Modifiers::COMMAND, Key::O) {
             self.choose_files(ctx);
         }
+        // Keys with Shift come first, because the others also accept it.
+        if let Some(opened) = &mut self.opened {
+            if pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::F) {
+                opened.activity = Activity::Search;
+                opened.search.focus();
+            }
+            if pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::E) || ctx.input(|i| i.modifiers.command && i.key_pressed(Key::P)) {
+                opened.activity = Activity::Files;
+            }
+        }
         if pressed(Modifiers::COMMAND, Key::E) && self.export.is_none() {
             self.start_export(ROOT);
         }
@@ -466,9 +492,23 @@ impl eframe::App for App {
         let Some(opened) = &mut self.opened else { return };
         egui::Panel::bottom("status").frame(frame(palette.panel)).show(ui, |ui| opened.show_status(ui, palette, words, &mut self.error));
         let mut exported = None;
+        let edge = egui::Frame::NONE.fill(palette.panel);
+        egui::Panel::left("activities")
+            .resizable(false)
+            .exact_size(44.0)
+            .frame(edge)
+            .show(ui, |ui| opened.show_activities(ui, palette, words));
+        let threads = self.preferences.threads;
         let side = egui::Frame::NONE.fill(palette.background).inner_margin(egui::Margin { left: 4, right: 0, top: 8, bottom: 0 });
         egui::Panel::left("tree").resizable(true).default_size(340.0).size_range(200.0..=900.0).frame(side).show(ui, |ui| {
-            exported = opened.show_tree(ui, palette, words);
+            // Both parts can have fields with the same position.
+            ui.push_id(opened.activity as u8, |ui| match opened.activity {
+                Activity::Files => exported = opened.show_tree(ui, palette, words),
+                Activity::Search => {
+                    let action = opened.search.show(ui, &opened.project, palette, words, threads);
+                    action.into_iter().for_each(|action| opened.follow(action));
+                }
+            });
         });
         let center = egui::Frame::NONE.fill(palette.background).inner_margin(egui::Margin { left: 14, right: 12, top: 8, bottom: 8 });
         egui::CentralPanel::default()
@@ -505,6 +545,40 @@ impl Opened {
         let file = self.tree.nodes[node].file;
         if self.view.as_ref().map(|v| v.file) != file {
             self.view = file.map(|file| FileView::new(&self.project, file));
+        }
+    }
+
+    /// The buttons which choose what is beside them
+    fn show_activities(&mut self, ui: &mut Ui, palette: &Palette, words: Words) {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let activities = [
+            (Activity::Files, words.pick("Explorer (Ctrl+Shift+E)", "Cây thư mục (Ctrl+Shift+E)")),
+            (Activity::Search, words.pick("Search (Ctrl+Shift+F)", "Tìm kiếm (Ctrl+Shift+F)")),
+        ];
+        for (activity, hint) in activities {
+            if icons::activity(ui, activity, hint, self.activity == activity, palette).clicked() {
+                self.activity = activity;
+                if activity == Activity::Search {
+                    self.search.focus();
+                }
+            }
+        }
+    }
+
+    /// Does what was chosen in the results of the search.
+    fn follow(&mut self, action: SearchAction) {
+        let (file, place) = match action {
+            SearchAction::Open(file, place) => (file, place),
+            SearchAction::Reveal(file) => {
+                self.activity = Activity::Files;
+                (file, None)
+            }
+        };
+        let Some(node) = self.tree.node_with_file(file) else { return };
+        self.select(node);
+        self.tree.reveal(node);
+        if let (Some(view), Some(place)) = (&mut self.view, place) {
+            view.go_to(place);
         }
     }
 
