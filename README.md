@@ -121,4 +121,6 @@ rustripper-cli export <game> --output <folder>
 
 GPL v3, see [LICENSE.md](LICENSE.md). RustRipper is a port of [AssetRipper](https://github.com/AssetRipper/AssetRipper) and is not affiliated with it. Notices for other projects are in [THIRD_PARTY.md](THIRD_PARTY.md).
 
+RustRipper is not sponsored by or affiliated with Unity Technologies or its affiliates. "Unity" is a registered trademark of Unity Technologies or its affiliates in the U.S. and elsewhere.
+
 Only use RustRipper with games whose files you are allowed to read.

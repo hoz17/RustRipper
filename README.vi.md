@@ -263,4 +263,6 @@ Script của game Mono lấy từ code .NET nên rất gần bản gốc. Script
 
 GPL v3, xem [LICENSE.md](LICENSE.md). RustRipper được chuyển từ [AssetRipper](https://github.com/AssetRipper/AssetRipper) sang Rust và không liên kết với dự án đó. Ghi công các dự án khác nằm trong [THIRD_PARTY.md](THIRD_PARTY.md).
 
+RustRipper không được Unity Technologies hay các công ty liên kết của họ tài trợ, và không liên kết với họ. "Unity" là nhãn hiệu đã đăng ký của Unity Technologies hoặc các công ty liên kết tại Hoa Kỳ và các nơi khác.
+
 Chỉ dùng RustRipper với những game mà bạn được phép đọc file.
