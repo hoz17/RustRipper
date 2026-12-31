@@ -176,6 +176,7 @@ impl Preferences {
         read(&mut export.images, choice(&stored["images"]));
         read(&mut export.audio, choice(&stored["sounds"]));
         read(&mut export.shaders, choice(&stored["shader_variants"]));
+        read(&mut export.lua, choice(&stored["lua"]));
         read(&mut export.has_meta_files, stored["meta_files"].as_bool());
         read(&mut export.has_sprite_images, stored["sprite_images"].as_bool());
         read(&mut export.has_mesh_models, stored["mesh_models"].as_bool());
@@ -213,6 +214,7 @@ impl Preferences {
                 "images": self.export.images.code(),
                 "sounds": self.export.audio.code(),
                 "shader_variants": self.export.shaders.code(),
+                "lua": self.export.lua.code(),
                 "meta_files": self.export.has_meta_files,
                 "sprite_images": self.export.has_sprite_images,
                 "mesh_models": self.export.has_mesh_models,
@@ -270,7 +272,7 @@ impl Preferences {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ripper_core::options::{AudioFormat, Folders, ImageFormat, PackageSource, ScriptDetail, ShaderVariants};
+    use ripper_core::options::{AudioFormat, Folders, ImageFormat, LuaFormat, PackageSource, ScriptDetail, ShaderVariants};
 
     #[test]
     fn preferences_can_be_read_again() {
@@ -298,6 +300,7 @@ mod tests {
                 images: ImageFormat::Tga,
                 audio: AudioFormat::Wav,
                 shaders: ShaderVariants::All,
+                lua: LuaFormat::Bytecode,
                 has_meta_files: false,
                 has_sprite_images: true,
                 has_mesh_models: true,

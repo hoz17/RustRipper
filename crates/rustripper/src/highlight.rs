@@ -6,6 +6,7 @@ use std::ops::Range;
 pub enum Language {
     CSharp,
     Shader,
+    Lua,
     Yaml,
     Json,
     Plain,
@@ -35,7 +36,12 @@ pub enum LineState {
 
 impl Language {
     pub fn from_path(path: &str) -> Self {
-        match path.rsplit_once('.').map_or("", |(_, e)| e).to_lowercase().as_str() {
+        let path = path.to_lowercase();
+        // Unity does not know the extension `.lua`, so the names of the files have another one after it.
+        if [".lua", ".lua.txt", ".lua.bytes"].iter().any(|end| path.ends_with(end)) {
+            return Self::Lua;
+        }
+        match path.rsplit_once('.').map_or("", |(_, e)| e) {
             "cs" => Self::CSharp,
             "shader" | "cginc" | "hlsl" | "compute" | "glsl" => Self::Shader,
             "json" | "asmdef" | "asmref" => Self::Json,
@@ -48,10 +54,13 @@ impl Language {
 const CSHARP: &str = " abstract as async await base bool break byte case catch char checked class const continue decimal default delegate do double else enum event explicit extern false finally fixed float for foreach get goto if implicit in init int interface internal is lock long nameof namespace new null object operator out override params partial private protected public readonly record ref return sbyte sealed set short sizeof stackalloc static string struct switch this throw true try typeof uint ulong unchecked unsafe ushort using value var virtual void volatile when where while yield ";
 const SHADER: &str = " Shader Properties SubShader Pass Tags LOD Cull ZWrite ZTest Blend BlendOp ColorMask Offset Stencil Fallback CustomEditor Name Range Color Vector Float Int Integer Off On HLSLPROGRAM ENDHLSL CGPROGRAM ENDCG HLSLINCLUDE CGINCLUDE GLSLPROGRAM ENDGLSL UsePass GrabPass Lighting Fog AlphaToMask if else for while do return struct void in out inout const static uniform cbuffer sampler SamplerState discard clip break continue switch case default true false precision highp mediump lowp layout varying attribute ";
 
+const LUA: &str = " and break do else elseif end false for function goto if in local nil not or repeat return then true until while self ";
+
 pub fn highlight(line: &str, language: Language, state: LineState) -> (Vec<(Range<usize>, Token)>, LineState) {
     match language {
         Language::CSharp => code(line, state, CSHARP, true),
         Language::Shader => code(line, state, SHADER, false),
+        Language::Lua => lua(line, state),
         Language::Yaml => (yaml(line), LineState::Normal),
         Language::Json => (json(line), LineState::Normal),
         Language::Plain => (Vec::new(), LineState::Normal),
@@ -108,6 +117,49 @@ fn verbatim_end(bytes: &[u8], mut position: usize) -> Option<usize> {
         position += 1;
     }
     None
+}
+
+fn lua(line: &str, mut state: LineState) -> (Vec<(Range<usize>, Token)>, LineState) {
+    let bytes = line.as_bytes();
+    let mut result: Vec<(Range<usize>, Token)> = Vec::new();
+    let mut position = 0;
+    loop {
+        let start = position;
+        if state != LineState::Normal {
+            let end = line.get(position..).and_then(|rest| rest.find("]]")).map(|length| position + length + 2);
+            let token = if state == LineState::Comment { Token::Comment } else { Token::String };
+            result.push((start..end.unwrap_or(bytes.len()), token));
+            let Some(end) = end else { return (result, state) };
+            position = end;
+            state = LineState::Normal;
+        }
+        let Some(&byte) = bytes.get(position) else { return (result, state) };
+        let start = position;
+        let rest = &bytes[position..];
+        if rest.starts_with(b"--[[") {
+            state = LineState::Comment;
+        } else if rest.starts_with(b"[[") {
+            state = LineState::Text;
+        } else if rest.starts_with(b"--") {
+            result.push((start..bytes.len(), Token::Comment));
+            return (result, state);
+        } else if matches!(byte, b'"' | b'\'') {
+            position = quote_end(bytes, position);
+            result.push((start..position, Token::String));
+        } else if byte.is_ascii_digit() {
+            position = number_end(bytes, position);
+            result.push((start..position, Token::Number));
+        } else if is_word(byte) {
+            position = word_end(bytes, position);
+            if LUA.contains(&format!(" {} ", &line[start..position])) {
+                result.push((start..position, Token::Keyword));
+            } else if line[position..].trim_start().starts_with(['(', '{', '"']) {
+                result.push((start..position, Token::Function));
+            }
+        } else {
+            position += 1;
+        }
+    }
 }
 
 fn code(line: &str, mut state: LineState, keywords: &str, has_verbatim: bool) -> (Vec<(Range<usize>, Token)>, LineState) {
@@ -294,6 +346,27 @@ mod tests {
             ("// end", Token::Comment),
         ];
         assert_eq!(tokens(r#"return new Color(1.5f, "a\"b", Run()); // end"#, Language::CSharp), expected);
+    }
+
+    #[test]
+    fn lua_code_is_split_into_tokens() {
+        let expected = [
+            ("local", Token::Keyword),
+            ("0x1F", Token::Number),
+            ("print", Token::Function),
+            ("'a\\'b'", Token::String),
+            ("-- end", Token::Comment),
+        ];
+        assert_eq!(tokens(r"local a = 0x1F + print('a\'b') -- end", Language::Lua), expected);
+        // Comments and texts with brackets go on in the next lines.
+        for start in ["--[[ a", "x = [[ a"] {
+            let (_, state) = highlight(start, Language::Lua, LineState::Normal);
+            assert_ne!(state, LineState::Normal);
+            assert_eq!(highlight("b ]] return", Language::Lua, state).1, LineState::Normal);
+        }
+        for path in ["a.lua", "a.lua.txt", "A.LUA.bytes"] {
+            assert_eq!(Language::from_path(path), Language::Lua);
+        }
     }
 
     #[test]

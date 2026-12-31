@@ -102,6 +102,21 @@ impl Choice for AudioFormat {
     const ALL: &'static [(Self, &'static str)] = &[(Self::Original, "original"), (Self::Wav, "wav")];
 }
 
+/// What is written for compiled Lua files
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LuaFormat {
+    #[default]
+    Source,
+    /// The compiled file, without what the game did to it so that other programs cannot read it
+    Bytecode,
+    /// The file as it is in the game
+    Original,
+}
+
+impl Choice for LuaFormat {
+    const ALL: &'static [(Self, &'static str)] = &[(Self::Source, "source"), (Self::Bytecode, "bytecode"), (Self::Original, "original")];
+}
+
 /// How many of the variants of each shader program are written
 pub use ripper_shader::lab::Variants as ShaderVariants;
 
@@ -115,6 +130,7 @@ pub struct ExportOptions {
     pub images: ImageFormat,
     pub audio: AudioFormat,
     pub shaders: ShaderVariants,
+    pub lua: LuaFormat,
     /// Whether files get a `.meta` file. Unity needs them to find the files which others refer to.
     pub has_meta_files: bool,
     /// Whether sprites are also cut out as images
@@ -133,6 +149,7 @@ impl Default for ExportOptions {
             images: ImageFormat::Png,
             audio: AudioFormat::Original,
             shaders: ShaderVariants::Keywords,
+            lua: LuaFormat::Source,
             has_meta_files: true,
             has_sprite_images: false,
             has_mesh_models: false,

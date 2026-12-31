@@ -13,7 +13,7 @@ use crate::convert::{add_tangent_modes, convert, set};
 use crate::game::{AssetId, Game, ScriptName};
 use crate::mesh::{read_mesh, to_obj};
 use crate::names::{UniqueNames, fix_file_name, fix_path, without_copy_suffix};
-use crate::options::{AudioFormat, ExportOptions, Folders, ImageFormat, ShaderVariants};
+use crate::options::{AudioFormat, ExportOptions, Folders, ImageFormat, LuaFormat, ShaderVariants};
 use crate::progress::Progress;
 use crate::texture::{Image, atlas_entry, combine, read_sprite, read_texture, streamed_data};
 use crate::yaml::{YamlWriter, guid_text};
@@ -66,6 +66,14 @@ pub struct ProjectFile {
 pub struct Output {
     pub path: String,
     pub data: Bytes,
+    /// What is missing in the file
+    pub problem: Option<String>,
+}
+
+impl Output {
+    fn new(path: String, data: impl Into<Bytes>) -> Self {
+        Self { path, data: data.into(), problem: None }
+    }
 }
 
 /// Creates the source code of scripts.
@@ -124,6 +132,7 @@ pub struct Project {
     sprites: OnceLock<HashMap<AssetId, Vec<AssetId>>>,
     /// How many textures or sounds differ only in the extensions of their paths.
     similar_paths: OnceLock<HashMap<(FileKind, String), usize>>,
+    has_repaired_lua: OnceLock<bool>,
     /// The names which animations refer to.
     names: Names,
     /// What the interfaces of the game have in common
@@ -205,6 +214,7 @@ impl Project {
             script_files: HashMap::new(),
             sprites: OnceLock::new(),
             similar_paths: OnceLock::new(),
+            has_repaired_lua: OnceLock::new(),
             names: Names::default(),
             interface: OnceLock::new(),
         };
@@ -480,7 +490,7 @@ impl Project {
     /// Scripts which other ones have changed after they were created, and new ones. See [`ScriptSources::late_files`].
     pub fn late_scripts(&self) -> Vec<Output> {
         let files = self.scripts.as_deref().map(ScriptSources::late_files).unwrap_or_default();
-        files.into_iter().map(|(path, text)| Output { path: format!("Assets/{path}"), data: text.into() }).collect()
+        files.into_iter().map(|(path, text)| Output::new(format!("Assets/{path}"), text)).collect()
     }
 
     /// The declarations of the code in packages, see [`ScriptSources::package_files`].
@@ -510,7 +520,7 @@ impl Project {
             FileKind::Audio => Ok(audio::read_audio_clip(&self.game, main)?.data),
             FileKind::Video => read_video(&self.game, main).map(|(_, data)| data),
             FileKind::Font => Ok(self.game.read(main)?.at("m_FontData").as_bytes().cloned().unwrap_or_default()),
-            FileKind::Text => text_bytes(&self.game, main),
+            FileKind::Text => Ok(self.text(main, LuaFormat::Source)?.0),
             FileKind::Shader => self.shader(main, ShaderVariants::default()),
             _ => text(self.yaml(index)?),
         }
@@ -521,8 +531,45 @@ impl Project {
         Ok(crate::shader::source(&self.game.read(id)?, self.game.version_of(id), variants).into())
     }
 
+    /// The content of a text file, and what is missing in it. Compiled Lua files become source code.
+    fn text(&self, id: AssetId, format: LuaFormat) -> Result<(Bytes, Option<String>)> {
+        let data = text_bytes(&self.game, id)?;
+        if format == LuaFormat::Original || std::str::from_utf8(&data).is_ok_and(is_plain_text) {
+            return Ok((data, None));
+        }
+        if ripper_lua::is_lua_jit(&data) {
+            return Ok((data, Some("files for LuaJIT cannot be turned into source code".to_owned())));
+        }
+        let Some(mut compiled) = ripper_lua::Compiled::open(&data) else { return Ok((data, None)) };
+        if !compiled.is_repaired
+            && self.has_repaired_lua()
+            && let Some(repaired) = ripper_lua::Compiled::open_like(&data, true)
+        {
+            compiled = repaired;
+        }
+        if format == LuaFormat::Bytecode {
+            return Ok((Bytes::copy_from_slice(&compiled.data), None));
+        }
+        let source = compiled.source();
+        let problem = source.first_error.map(|error| format!("{} functions could not be turned into source code: {error}", source.failed));
+        Ok((source.text.into(), problem))
+    }
+
+    /// Whether the compiled Lua files of the game have a few changed bytes. Some of the files show it.
+    fn has_repaired_lua(&self) -> bool {
+        const EXAMPLES: usize = 100;
+        *self.has_repaired_lua.get_or_init(|| {
+            // Other threads wait for this, so it cannot use them.
+            let texts = self.files.iter().filter(|f| f.kind == FileKind::Text).filter_map(|f| f.main);
+            let examples = texts.filter_map(|id| Some(ripper_lua::Compiled::open(&text_bytes(&self.game, id).ok()?)?.is_repaired));
+            let examples: Vec<bool> = examples.take(EXAMPLES).collect();
+            examples.iter().filter(|&&is_repaired| is_repaired).count() * 2 > examples.len()
+        })
+    }
+
     pub fn render(&self, index: usize, options: &ExportOptions) -> Result<Vec<Output>> {
         let file = &self.files[index];
+        let mut problem = None;
         let (path, data) = match (file.kind, file.main) {
             (FileKind::Texture, Some(id)) if options.images != ImageFormat::Png => {
                 let (extension, data) = self.texture(id)?.encode(options.images)?;
@@ -533,13 +580,18 @@ impl Project {
                 (self.path_with_extension(index, sound.extension), sound.data)
             }
             (FileKind::Shader, Some(id)) => (file.path.clone(), self.shader(id, options.shaders)?),
+            (FileKind::Text, Some(id)) => {
+                let data;
+                (data, problem) = self.text(id, options.lua)?;
+                (file.path.clone(), data)
+            }
             _ => (file.path.clone(), self.content(index)?),
         };
         let mut result = Vec::with_capacity(2);
         if options.has_meta_files && path.starts_with("Assets/") {
-            result.push(Output { path: format!("{path}.meta"), data: self.meta(index).into() });
+            result.push(Output::new(format!("{path}.meta"), self.meta(index)));
         }
-        result.insert(0, Output { path, data });
+        result.insert(0, Output { path, data, problem });
         Ok(result)
     }
 
@@ -570,7 +622,7 @@ impl Project {
             _ => return None,
         };
         let stem = file.path.rsplit_once('.').map_or(file.path.as_str(), |(stem, _)| stem);
-        Some(data.map(|data| Output { path: format!("{EXTRA_FOLDER}/{stem}.{extension}"), data: data.into() }))
+        Some(data.map(|data| Output::new(format!("{EXTRA_FOLDER}/{stem}.{extension}"), data)))
     }
 
     /// The `.meta` file, which has the GUID and the settings for the import.
@@ -847,6 +899,11 @@ fn find_paths(game: &Game, summaries: &[Summary], folders: Folders) -> HashMap<A
     result
 }
 
+/// The paths of resources have no extension, but the names of text files often look like it. `a.lua` was `a.lua.txt`.
+fn is_lua_resource(file: &str) -> bool {
+    file.to_lowercase().ends_with(".lua")
+}
+
 /// The name of a file without its extension, and the extension. The paths of resources do not have one, so a dot in them
 /// belongs to the name. They have small letters only, but the name of the asset has the right ones.
 fn original_name(file: &str, name: &str, has_extension: bool) -> (String, Option<String>) {
@@ -882,8 +939,7 @@ impl Builder<'_> {
             Some(original) => {
                 let path = fix_path(&original.path);
                 let (folder, file) = path.rsplit_once('/').unwrap_or(("Assets", &path));
-                // The names of text files often have an extension which Unity does not know.
-                let has_extension = original.bundle.is_some() || kind == FileKind::Text;
+                let has_extension = original.bundle.is_some() || (kind == FileKind::Text && !is_lua_resource(file));
                 let (stem, extension) = original_name(file, &fix_file_name(name), has_extension);
                 (folder.to_owned(), stem, extension)
             }
@@ -1119,35 +1175,39 @@ fn is_dangerous(extension: &str) -> bool {
 }
 
 fn text_bytes(game: &Game, id: AssetId) -> Result<Bytes> {
+    text_asset(game, id).map(|(_, text)| text)
+}
+
+/// The name and the content of a text file
+pub fn text_asset(game: &Game, id: AssetId) -> Result<(Bytes, Bytes)> {
     // The text can contain bytes which are not valid text, so it is read directly.
     let data = game.data(id)?;
     let mut reader = ripper_io::Reader::new(&data, game.file(id).content.big_endian);
     if game.version_of(id) < ripper_io::UnityVersion::new(2, 0, 0) {
         return Err(Error::new("texts of this version are not supported"));
     }
-    for _ in 0..2 {
+    let mut next = || -> Result<Bytes> {
         let size = reader.count(1)?;
         let start = reader.position();
         reader.bytes(size)?;
-        if reader.position() == start + size && start > 4 {
-            return Ok(data.slice(start..start + size));
-        }
         reader.align(4)?;
-        if start == 4 {
-            continue;
-        }
-    }
-    Err(Error::new("the text cannot be read"))
+        Ok(data.slice(start..start + size))
+    };
+    Ok((next()?, next()?))
+}
+
+fn is_plain_text(text: &str) -> bool {
+    text.chars().all(|c| !c.is_control() || c.is_whitespace())
 }
 
 fn text_extension(data: &[u8]) -> &'static str {
     let Ok(text) = std::str::from_utf8(data) else {
-        return "bytes";
+        return if ripper_lua::Compiled::open(data).is_some() { "txt" } else { "bytes" };
     };
     let trimmed = text.trim_start_matches('\u{FEFF}').trim_start();
     if trimmed.starts_with(['{', '[']) && serde_json::from_str::<serde_json::Value>(trimmed).is_ok() {
         "json"
-    } else if text.chars().all(|c| !c.is_control() || c.is_whitespace()) {
+    } else if is_plain_text(text) || ripper_lua::Compiled::open(data).is_some() {
         "txt"
     } else {
         "bytes"
@@ -1194,6 +1254,8 @@ mod tests {
         assert_eq!(name("bomb_v2.0.0_sound", "Bomb_v2.0.0_Sound", false), ("Bomb_v2.0.0_Sound".to_owned(), None));
         assert_eq!(name("bomb_v2.0.wav", "Bomb_v2.0", true), ("Bomb_v2.0".to_owned(), Some("wav".to_owned())));
         assert_eq!(name("icon", "other", true), ("icon".to_owned(), None));
+        assert!(is_lua_resource("Main.Lua") && !is_lua_resource("main.lua.txt") && !is_lua_resource("lua"));
+        assert_eq!(name("main.lua", "Main.lua", false), ("Main.lua".to_owned(), None));
     }
 
     #[test]
@@ -1201,5 +1263,7 @@ mod tests {
         assert_eq!(text_extension(b"{\"a\": 1}"), "json");
         assert_eq!(text_extension(b"{a}\n"), "txt");
         assert_eq!(text_extension(&[0, 1, 2]), "bytes");
+        // Compiled Lua files become source code.
+        assert_eq!(text_extension(include_bytes!("../../ripper-lua/tests/data/5.4.luac")), "txt");
     }
 }

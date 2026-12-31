@@ -4,7 +4,9 @@ use eframe::egui::{
     self, Align, Button, ComboBox, CursorIcon, Id, Layout, Modal, Response, RichText, ScrollArea, Sense, Slider, TextEdit, Ui, vec2,
 };
 use ripper_core::io::UnityVersion;
-use ripper_core::options::{AudioFormat, Choice, Folders, ImageFormat, OpenOptions, PackageSource, ScriptDetail, ShaderVariants};
+use ripper_core::options::{
+    AudioFormat, Choice, Folders, ImageFormat, LuaFormat, OpenOptions, PackageSource, ScriptDetail, ShaderVariants,
+};
 use ripper_core::project::FileKind;
 
 use crate::export_window::{choose_folder, kind_name, open_folder};
@@ -386,6 +388,19 @@ fn show_exporting(rows: &mut Rows, preferences: &mut Preferences) {
             ShaderVariants::One => words.pick("Only the simplest", "Chỉ bản đơn giản nhất"),
             ShaderVariants::Keywords => words.pick("One for each keyword", "Mỗi từ khóa một bản"),
             ShaderVariants::All => words.pick("All", "Tất cả"),
+        },
+    );
+    rows.choice(
+        ["Lua files", "File Lua"],
+        [
+            "Games mostly contain compiled Lua files, and can change them so that other programs cannot read them.",
+            "Lua trong game thường đã được biên dịch, và có thể bị sửa để công cụ khác không đọc được.",
+        ],
+        &mut export.lua,
+        |format, words| match format {
+            LuaFormat::Source => words.pick("Source code", "Mã nguồn"),
+            LuaFormat::Bytecode => words.pick("Normal bytecode", "Bytecode chuẩn"),
+            LuaFormat::Original => words.pick("As in the game", "Giữ như trong game"),
         },
     );
     rows.title(["Scripts", "Script"]);

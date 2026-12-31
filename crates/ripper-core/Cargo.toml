@@ -14,6 +14,7 @@ image = { version = "0.25.10", default-features = false, features = ["png", "jpe
 lewton = { version = "0.10.2", default-features = false }
 rayon.workspace = true
 ripper-io.workspace = true
+ripper-lua.workspace = true
 ripper-shader.workspace = true
 serde_json.workspace = true
 skrifa = "0.49"

@@ -2499,6 +2499,7 @@ dependencies = [
  "lewton",
  "rayon",
  "ripper-io",
+ "ripper-lua",
  "ripper-shader",
  "serde_json",
  "skrifa",
@@ -2522,6 +2523,14 @@ dependencies = [
  "ruzstd",
  "sha2",
  "zip",
+]
+
+[[package]]
+name = "ripper-lua"
+version = "0.1.3"
+dependencies = [
+ "flate2",
+ "ripper-io",
 ]
 
 [[package]]

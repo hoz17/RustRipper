@@ -90,17 +90,16 @@ impl ExportWindow {
                 }
                 State::Finished(report, check) => {
                     ui.label(format!("{} {}", number(report.written), words.pick("files were written.", "file đã được ghi.")));
-                    if !report.failed.is_empty() {
-                        ui.colored_label(
-                            palette.error,
-                            format!(
-                                "{} {}",
-                                number(report.failed.len()),
-                                words.pick("files could not be created:", "file không tạo được:")
-                            ),
-                        );
-                        egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
-                            for (path, reason) in report.failed.iter().take(500) {
+                    for (list, text) in [
+                        (&report.failed, words.pick("files could not be created:", "file không tạo được:")),
+                        (&report.incomplete, words.pick("files are not complete:", "file chưa đầy đủ:")),
+                    ] {
+                        if list.is_empty() {
+                            continue;
+                        }
+                        ui.colored_label(palette.error, format!("{} {text}", number(list.len())));
+                        egui::ScrollArea::vertical().id_salt(text).max_height(120.0).show(ui, |ui| {
+                            for (path, reason) in list.iter().take(500) {
                                 ui.weak(format!("{path}: {reason}"));
                             }
                         });

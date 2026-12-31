@@ -50,6 +50,8 @@ Options for exporting:
     --images png|tga|bmp|jpg           The format of textures
     --sounds original|wav              The format of sounds
     --shaders keywords|one|all         The variants of each shader: one for each keyword, only the simplest, or all
+    --lua source|bytecode|original     What is written for compiled Lua files: source code, or bytecode without or with the
+                                       changes which the game made against other programs
     --meta yes|no                      Whether files get a .meta file for Unity
     --sprite-images yes|no             Also cuts sprites out as PNG files
     --mesh-models yes|no               Also writes meshes as OBJ files
@@ -58,7 +60,7 @@ Options for exporting:
     --editor <folder>                  The Unity editor, if Unity Hub does not know it
 The first of the choices is used if an option is missing, but there are no additional images and models then.";
 
-const OPTIONS: [&str; 22] = [
+const OPTIONS: [&str; 23] = [
     "output",
     "newest",
     "server",
@@ -76,6 +78,7 @@ const OPTIONS: [&str; 22] = [
     "images",
     "sounds",
     "shaders",
+    "lua",
     "meta",
     "sprite-images",
     "mesh-models",
@@ -150,6 +153,7 @@ impl Arguments {
             images: self.choice("images")?,
             audio: self.choice("sounds")?,
             shaders: self.choice("shaders")?,
+            lua: self.choice("lua")?,
             has_meta_files: self.is_wanted("meta", true)?,
             has_sprite_images: self.is_wanted("sprite-images", false)?,
             has_mesh_models: self.is_wanted("mesh-models", false)?,
@@ -337,6 +341,10 @@ fn run(arguments: &Arguments) -> Result<(), String> {
             let (report, check) = export_checked(&project, &files, &folder, &export_options, &progress).map_err(|e| e.to_string())?;
             println!("{} files written to {}", report.written, folder.display());
             report.failed.iter().for_each(|(path, reason)| eprintln!("{path}: {reason}"));
+            if !report.incomplete.is_empty() {
+                eprintln!("{} files are not complete:", report.incomplete.len());
+                report.incomplete.iter().for_each(|(path, reason)| eprintln!("{path}: {reason}"));
+            }
             print_check(&check);
         }
     }

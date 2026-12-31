@@ -1,0 +1,10 @@
+[package]
+name = "ripper-lua"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
+ripper-io.workspace = true

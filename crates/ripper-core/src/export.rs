@@ -18,6 +18,8 @@ pub struct Report {
     pub written: usize,
     /// The paths of files which could not be created, with the reasons.
     pub failed: Vec<(String, String)>,
+    /// The paths of files in which something is missing, with the reasons
+    pub incomplete: Vec<(String, String)>,
     /// The paths of the C# files which were written
     pub scripts: Vec<String>,
 }
@@ -32,7 +34,11 @@ pub fn export(project: &Project, files: &[usize], folder: &Path, options: &Expor
             return;
         }
         let write_all = |outputs: Vec<Output>| outputs.iter().try_for_each(|output| write(folder, &output.path, &output.data));
-        let result = project.render(index, options).and_then(write_all);
+        let mut problem = None;
+        let result = project.render(index, options).and_then(|mut outputs| {
+            problem = outputs.iter_mut().find_map(|output| output.problem.take());
+            write_all(outputs)
+        });
         // The project is complete without the additional file, so it does not matter for the other ones.
         let extra = project.extra_output(index, options).map(|output| output.and_then(|output| write_all(vec![output])));
         progress.advance();
@@ -41,6 +47,7 @@ pub fn export(project: &Project, files: &[usize], folder: &Path, options: &Expor
             Ok(()) => {
                 report.written += 1;
                 let path = &project.files[index].path;
+                report.incomplete.extend(problem.map(|problem| (path.clone(), problem)));
                 if path.ends_with(".cs") {
                     report.scripts.push(path.clone());
                 }
@@ -55,6 +62,7 @@ pub fn export(project: &Project, files: &[usize], folder: &Path, options: &Expor
     let mut report = report.into_inner().unwrap();
     write_late_scripts(project, files, folder, &mut report);
     report.failed.sort();
+    report.incomplete.sort();
     report.scripts.sort();
     Ok(report)
 }
