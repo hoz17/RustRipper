@@ -20,7 +20,8 @@ fn main() {
     let source = GameSource::read(&game, &progress).expect("code");
     let code = source.code.clone();
     let decompiler = match source.origin {
-        Origin::DotNet(dotnet) => {
+        // If there are both, the code of the game itself is in the assemblies.
+        Origin::DotNet(dotnet) | Origin::Both(_, dotnet) => {
             let il = ripper_code::il::DotNetCode { code: code.clone(), dotnet };
             Decompiler::new(code.clone(), Box::new(il))
         }

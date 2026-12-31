@@ -8,6 +8,7 @@ use rayon::prelude::*;
 use ripper_io::{Bytes, Error, Reader, Result, bail};
 
 use crate::model::*;
+use crate::proxies::Proxies;
 
 /// The numbers of tables
 pub mod table {
@@ -45,11 +46,11 @@ pub mod table {
 }
 use table::*;
 
-const TABLE_COUNT: usize = 0x2d;
-const NONE: usize = 0xff;
+pub(crate) const TABLE_COUNT: usize = 0x2d;
+pub(crate) const NONE: usize = 0xff;
 
 #[derive(Clone, Copy)]
-enum Column {
+pub(crate) enum Column {
     U16,
     U32,
     Text,
@@ -60,9 +61,9 @@ enum Column {
 }
 
 /// A number which refers to a row of one of several tables. The lowest bits say which table it is.
-struct Coded {
-    bits: u32,
-    tables: &'static [usize],
+pub(crate) struct Coded {
+    pub bits: u32,
+    pub tables: &'static [usize],
 }
 
 const TYPE_DEF_OR_REF: Coded = Coded { bits: 2, tables: &[TYPE_DEF, TYPE_REF, TYPE_SPEC] };
@@ -105,7 +106,7 @@ const ATTRIBUTE_TYPE: Coded = Coded { bits: 3, tables: &[NONE, NONE, METHOD, MEM
 const RESOLUTION_SCOPE: Coded = Coded { bits: 2, tables: &[MODULE, MODULE_REF, ASSEMBLY_REF, TYPE_REF] };
 const TYPE_OR_METHOD: Coded = Coded { bits: 1, tables: &[TYPE_DEF, METHOD] };
 
-fn columns(table: usize) -> &'static [Column] {
+pub(crate) fn columns(table: usize) -> &'static [Column] {
     use Column::*;
     match table {
         MODULE => &[U16, Text, Guid, Guid, Guid],
@@ -172,13 +173,55 @@ impl Token {
 }
 
 #[derive(Clone, Default)]
-struct Table {
+pub(crate) struct Table {
     /// Where the rows are in the file
-    start: usize,
-    count: u32,
-    row_size: usize,
+    pub start: usize,
+    pub count: u32,
+    pub row_size: usize,
     /// The offset and size of each column
-    columns: Vec<(usize, usize)>,
+    pub columns: Vec<(usize, usize)>,
+}
+
+/// Where the parts of the metadata are in a file
+#[derive(Default)]
+pub(crate) struct Streams {
+    pub strings: Range<usize>,
+    pub user_strings: Range<usize>,
+    pub blobs: Range<usize>,
+    pub tables: Option<Range<usize>>,
+    /// Which numbers for places in the texts, identifiers and blobs have four bytes
+    pub are_wide: [bool; 3],
+}
+
+impl Streams {
+    pub fn add(&mut self, name: &str, range: Range<usize>) {
+        match name {
+            "#~" | "#-" => self.tables = Some(range),
+            "#Strings" => self.strings = range,
+            "#US" => self.user_strings = range,
+            "#Blob" => self.blobs = range,
+            _ => {}
+        }
+    }
+}
+
+/// How many bytes the columns of a table have
+pub(crate) fn column_sizes(table: usize, counts: &[u32; 64], are_wide: [bool; 3]) -> impl Iterator<Item = usize> {
+    columns(table).iter().map(move |column| {
+        let is_wide = match column {
+            Column::U16 => false,
+            Column::U32 => true,
+            Column::Text => are_wide[0],
+            Column::Guid => are_wide[1],
+            Column::Blob => are_wide[2],
+            Column::Row(other) => counts[*other] > 0xffff,
+            Column::Coded(coded) => {
+                let largest = coded.tables.iter().filter(|&&t| t != NONE).map(|&t| counts[t]).max().unwrap_or(0);
+                largest >= 1 << (16 - coded.bits)
+            }
+        };
+        if is_wide { 4 } else { 2 }
+    })
 }
 
 /// One assembly
@@ -187,10 +230,8 @@ pub struct Module {
     pub data: Bytes,
     /// The address, the offset in the file and the size of each section
     sections: Vec<(u32, u32, u32)>,
-    tables: Vec<Table>,
-    strings: Range<usize>,
-    user_strings: Range<usize>,
-    blobs: Range<usize>,
+    pub(crate) tables: Vec<Table>,
+    pub(crate) streams: Streams,
     /// The number of its first type in the code of the game
     pub first_type: TypeId,
     pub type_refs: Vec<Type>,
@@ -220,17 +261,7 @@ impl Module {
         }
         reader.seek(directories + 14 * 8)?;
         let header = reader.u32()?;
-        let mut module = Module {
-            name: String::new(),
-            data: data.clone(),
-            sections,
-            tables: Vec::new(),
-            strings: 0..0,
-            user_strings: 0..0,
-            blobs: 0..0,
-            first_type: 0,
-            type_refs: Vec::new(),
-        };
+        let mut module = Module::new(data.clone(), sections);
         let Some(header) = module.offset(header).filter(|_| header != 0) else { bail!("the program has no .NET code") };
         reader.seek(header + 8)?;
         let metadata = reader.u32()?;
@@ -243,22 +274,16 @@ impl Module {
         let length = reader.u32()? as usize;
         reader.seek(root + 16 + length + 2)?;
         let stream_count = reader.u16()?;
-        let mut tables = None;
         for _ in 0..stream_count {
             let (offset, size) = (root + reader.u32()? as usize, reader.u32()? as usize);
             let name = reader.string_zero()?;
             reader.align(4)?;
-            let range = offset.min(data.len())..offset.saturating_add(size).min(data.len());
-            match name.as_str() {
-                "#~" | "#-" => tables = Some(offset),
-                "#Strings" => module.strings = range,
-                "#US" => module.user_strings = range,
-                "#Blob" => module.blobs = range,
-                _ => {}
-            }
+            module.streams.add(&name, offset.min(data.len())..offset.saturating_add(size).min(data.len()));
         }
-        reader.seek(tables.ok_or_else(|| Error::new("the metadata has no tables"))? + 6)?;
+        let tables = module.streams.tables.as_ref().ok_or_else(|| Error::new("the metadata has no tables"))?;
+        reader.seek(tables.start + 6)?;
         let sizes = reader.u8()?;
+        module.streams.are_wide = [sizes & 1 != 0, sizes & 2 != 0, sizes & 4 != 0];
         reader.u8()?;
         let valid = reader.u64()?;
         reader.u64()?;
@@ -272,58 +297,38 @@ impl Module {
         if sizes & 0x40 != 0 {
             reader.u32()?;
         }
-        let mut position = reader.position();
+        module.set_tables(&counts, reader.position())?;
+        module.find_name();
+        Ok(module)
+    }
+
+    /// A module without content
+    pub(crate) fn new(data: Bytes, sections: Vec<(u32, u32, u32)>) -> Self {
+        let (streams, tables, type_refs) = Default::default();
+        Self { name: String::new(), data, sections, tables, streams, first_type: 0, type_refs }
+    }
+
+    /// Finds the rows of all tables, which begin at a place in the file.
+    pub(crate) fn set_tables(&mut self, counts: &[u32; 64], mut position: usize) -> Result<()> {
+        self.tables.clear();
         for (number, &count) in counts.iter().enumerate().take(TABLE_COUNT) {
             let mut table = Table { start: position, count, ..Default::default() };
-            for column in columns(number) {
-                let size = match column {
-                    Column::U16 => 2,
-                    Column::U32 => 4,
-                    Column::Text => {
-                        if sizes & 1 != 0 {
-                            4
-                        } else {
-                            2
-                        }
-                    }
-                    Column::Guid => {
-                        if sizes & 2 != 0 {
-                            4
-                        } else {
-                            2
-                        }
-                    }
-                    Column::Blob => {
-                        if sizes & 4 != 0 {
-                            4
-                        } else {
-                            2
-                        }
-                    }
-                    Column::Row(other) => {
-                        if counts[*other] > 0xffff {
-                            4
-                        } else {
-                            2
-                        }
-                    }
-                    Column::Coded(coded) => {
-                        let largest = coded.tables.iter().filter(|&&t| t != NONE).map(|&t| counts[t]).max().unwrap_or(0);
-                        if largest >= 1 << (16 - coded.bits) { 4 } else { 2 }
-                    }
-                };
+            for size in column_sizes(number, counts, self.streams.are_wide) {
                 table.columns.push((table.row_size, size));
                 table.row_size += size;
             }
-            position += table.row_size * count as usize;
-            module.tables.push(table);
+            position = position.saturating_add(table.row_size.saturating_mul(count as usize));
+            self.tables.push(table);
         }
-        if position > data.len() {
+        if position > self.data.len() {
             bail!("the tables of the metadata are damaged");
         }
-        let name = module.text(ASSEMBLY, 1, 7);
-        module.name = if name.is_empty() { module.text(MODULE, 1, 1).trim_end_matches(".dll").to_owned() } else { name.to_owned() };
-        Ok(module)
+        Ok(())
+    }
+
+    pub(crate) fn find_name(&mut self) {
+        let name = self.text(ASSEMBLY, 1, 7);
+        self.name = if name.is_empty() { self.text(MODULE, 1, 1).trim_end_matches(".dll").to_owned() } else { name.to_owned() };
     }
 
     /// The place in the file of an address
@@ -353,7 +358,7 @@ impl Module {
     }
 
     pub fn text(&self, table: usize, row: u32, column: usize) -> &str {
-        let data = self.data[self.strings.clone()].get(self.cell(table, row, column) as usize..).unwrap_or_default();
+        let data = self.data[self.streams.strings.clone()].get(self.cell(table, row, column) as usize..).unwrap_or_default();
         let end = data.iter().position(|&b| b == 0).unwrap_or(0);
         std::str::from_utf8(&data[..end]).unwrap_or_default()
     }
@@ -363,7 +368,7 @@ impl Module {
     }
 
     pub fn blob(&self, table: usize, row: u32, column: usize) -> &[u8] {
-        let data = self.data[self.blobs.clone()].get(self.cell(table, row, column) as usize..).unwrap_or_default();
+        let data = self.data[self.streams.blobs.clone()].get(self.cell(table, row, column) as usize..).unwrap_or_default();
         let mut reader = Reader::little(data);
         let Ok(length) = compressed(&mut reader) else { return &[] };
         reader.bytes(length as usize).unwrap_or_default()
@@ -380,7 +385,7 @@ impl Module {
 
     /// A text in the code of a method
     pub fn user_string(&self, offset: u32) -> String {
-        let data = self.data[self.user_strings.clone()].get(offset as usize..).unwrap_or_default();
+        let data = self.data[self.streams.user_strings.clone()].get(offset as usize..).unwrap_or_default();
         let mut reader = Reader::little(data);
         let bytes = compressed(&mut reader).and_then(|length| reader.bytes(length as usize)).unwrap_or_default();
         String::from_utf16_lossy(&bytes.as_chunks::<2>().0.iter().map(|&b| u16::from_le_bytes(b)).collect::<Vec<_>>())
@@ -388,7 +393,7 @@ impl Module {
 
     /// All texts in the code of methods
     pub fn user_strings(&self) -> Vec<String> {
-        let data = &self.data[self.user_strings.clone()];
+        let data = &self.data[self.streams.user_strings.clone()];
         let mut texts = Vec::new();
         // The first byte is an empty text.
         let mut offset = 1;
@@ -430,13 +435,13 @@ impl Module {
     }
 }
 
-fn decode(coded: &Coded, value: u32) -> Token {
+pub(crate) fn decode(coded: &Coded, value: u32) -> Token {
     let table = coded.tables.get((value & ((1 << coded.bits) - 1)) as usize).copied().unwrap_or(NONE);
     Token { table, row: value >> coded.bits }
 }
 
 /// Reads a number with one, two or four bytes.
-fn compressed(reader: &mut Reader) -> Result<u32> {
+pub(crate) fn compressed(reader: &mut Reader) -> Result<u32> {
     let first = u32::from(reader.u8()?);
     Ok(if first & 0x80 == 0 {
         first
@@ -533,26 +538,39 @@ impl Signature<'_> {
 /// The assemblies of a game
 pub struct DotNet {
     pub modules: Vec<Module>,
+    /// Methods in between callers and the real methods
+    proxies: Proxies,
 }
 
 impl DotNet {
     /// Reads assemblies. Files which are not assemblies are left out.
     pub fn read(files: &[(String, Bytes)]) -> Self {
-        let mut modules: Vec<Module> = files.par_iter().filter_map(|(_, data)| Module::read(data.clone()).ok()).collect();
+        Self::new(files.par_iter().filter_map(|(_, data)| Module::read(data.clone()).ok()).collect())
+    }
+
+    /// If there are several assemblies with a name, the first one is used.
+    pub fn new(mut modules: Vec<Module>) -> Self {
         modules.sort_by(|a, b| a.name.cmp(&b.name));
         modules.dedup_by(|a, b| a.name == b.name);
-        let mut first = 0;
-        for module in &mut modules {
-            module.first_type = first;
-            first += module.count(TYPE_DEF);
-        }
-        Self { modules }
+        Self { modules, proxies: Proxies::default() }
     }
 
     /// All types of the assemblies in the form which is also used for IL2CPP.
     pub fn to_code(&mut self) -> Code {
         let mut code = Code::default();
-        for (number, module) in self.modules.iter().enumerate() {
+        self.add_to(&mut code);
+        code
+    }
+
+    /// Adds all types of the assemblies to the code of a game, which can have other assemblies already.
+    pub fn add_to(&mut self, code: &mut Code) {
+        let (first_assembly, first_type) = (code.assemblies.len(), code.types.len());
+        let mut next = first_type as TypeId;
+        for module in &mut self.modules {
+            module.first_type = next;
+            next += module.count(TYPE_DEF);
+        }
+        for (number, module) in (first_assembly..).zip(&self.modules) {
             let types = module.first_type..module.first_type + module.count(TYPE_DEF);
             code.types.extend((1..=module.count(TYPE_DEF)).map(|row| TypeDef {
                 assembly: number as u32,
@@ -574,20 +592,30 @@ impl DotNet {
         }
         code.index_names();
         for module in &mut self.modules {
-            module.type_refs = (1..=module.count(TYPE_REF)).map(|row| find_reference(module, &code, row, 0)).collect();
+            module.type_refs = (1..=module.count(TYPE_REF)).map(|row| find_reference(module, code, row, 0)).collect();
         }
         let types: Vec<TypeDef> =
-            self.modules.par_iter().flat_map_iter(|module| Builder::new(self, module, &code).build().into_iter()).collect();
-        for (old, new) in code.types.iter_mut().zip(types) {
+            self.modules.par_iter().flat_map_iter(|module| Builder::new(self, module, code).build().into_iter()).collect();
+        for (old, new) in code.types[first_type..].iter_mut().zip(types) {
             *old = TypeDef { declaring: old.declaring, nested: std::mem::take(&mut old.nested), ..new };
         }
-        for i in 0..self.modules.len() {
-            let builder = Builder::new(self, &self.modules[i], &code);
-            code.assemblies[i].attributes = builder.attributes(Token { table: ASSEMBLY, row: 1 });
+        for (number, module) in (first_assembly..).zip(&self.modules) {
+            let attributes = Builder::new(self, module, code).attributes(Token { table: ASSEMBLY, row: 1 });
+            code.assemblies[number].attributes = attributes;
         }
         // Some libraries of Unity are not written in C#, so their type parameters do not say what they need.
-        crate::unmanaged::mark(&mut code);
-        code
+        crate::unmanaged::mark(code);
+    }
+
+    /// Finds the real methods behind hidden calls, so that the bodies of methods have them.
+    pub fn undo_proxies(&mut self, code: &mut Code) {
+        let (proxies, needless) = Proxies::find(self, code);
+        self.proxies = proxies;
+        code.needless.extend(needless);
+    }
+
+    pub(crate) fn proxies(&self) -> &Proxies {
+        &self.proxies
     }
 
     /// The type of the values of an enumeration
@@ -1063,7 +1091,7 @@ impl<'a> Builder<'a> {
                 Ok(read_text(reader)?.map_or(Argument::Constant(Constant::Null), |name| Argument::Type(self.find_type(&name))))
             }
             _ => {
-                let primitive = self.dotnet.enum_type(of).unwrap_or(Primitive::I32);
+                let primitive = self.dotnet.enum_type(of).or_else(|| self.code.enum_type(of)).unwrap_or(Primitive::I32);
                 Ok(Argument::Enum(of.clone(), read_constant(reader, primitive)?))
             }
         }

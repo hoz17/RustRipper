@@ -344,7 +344,8 @@ fn open_stream(data: &Bytes, clues: &Clues) -> Option<Unlocked> {
                 let lengths = [known.len(), 32, 16];
                 let lengths = lengths.iter().enumerate().filter(|&(i, &length)| i == 0 || length < known.len());
                 for (_, &length) in lengths {
-                    if let Some(unlocked) = open_known_stream(data, start, &known[..length], clues, format.is_none()) {
+                    let read = |plain: &[u8], method| read_part(data, start, plain, method, clues.end);
+                    if let Some(unlocked) = open_known_stream(data, start, &known[..length], clues, format.is_none(), &read) {
                         return Some(unlocked);
                     }
                 }
@@ -354,7 +355,15 @@ fn open_stream(data: &Bytes, clues: &Clues) -> Option<Unlocked> {
     None
 }
 
-fn open_known_stream(data: &Bytes, start: usize, known: &[Option<u8>], clues: &Clues, has_keys: bool) -> Option<Unlocked> {
+/// Finds a key which gives the known bytes. `read` checks the decrypted data after the start.
+fn open_known_stream<T>(
+    data: &Bytes,
+    start: usize,
+    known: &[Option<u8>],
+    clues: &Clues,
+    has_keys: bool,
+    read: &dyn Fn(&[u8], Method) -> Option<T>,
+) -> Option<T> {
     let hidden = &data[start..];
     Operation::ALL.iter().find_map(|&operation| {
         let stream: Vec<_> = known.iter().zip(hidden).map(|(known, &hidden)| known.map(|known| operation.key(known, hidden))).collect();
@@ -363,7 +372,7 @@ fn open_known_stream(data: &Bytes, start: usize, known: &[Option<u8>], clues: &C
         }
         let read = |method: Method, key: &dyn Fn(usize) -> u8| {
             let plain: Vec<u8> = hidden.iter().enumerate().map(|(i, &b)| operation.restore(b, key(i))).collect();
-            read_part(data, start, &plain, method, clues.end)
+            read(&plain, method)
         };
         // The key begins at the start of the file or at the one of the bundle.
         let place = |key: &[u8]| {
@@ -424,9 +433,8 @@ fn repeated_key(stream: &[Option<u8>]) -> Option<Vec<u8>> {
     })
 }
 
-/// Reads a bundle of which only the first part may be encrypted. `plain` is everything after the start, decrypted.
-fn read_part(data: &Bytes, start: usize, plain: &[u8], method: Method, expected: Option<usize>) -> Option<Unlocked> {
-    let hidden = &data[start..];
+/// Where the encryption may end, if it is not used for the whole file. The most likely places come first.
+fn likely_ends(hidden: &[u8], plain: &[u8], start: usize) -> Vec<usize> {
     let sizes = (4..=20).map(|n| 1 << n).chain((2..=6).map(|n| 10usize.pow(n)));
     let mut ends: Vec<usize> =
         sizes.flat_map(|size: usize| [Some(size), size.checked_sub(start)]).flatten().chain([hidden.len()]).collect();
@@ -443,8 +451,14 @@ fn read_part(data: &Bytes, start: usize, plain: &[u8], method: Method, expected:
         scored.push((score, end));
     }
     scored.sort_unstable_by(|a, b| b.cmp(a));
+    scored.into_iter().map(|(_, end)| end).collect()
+}
+
+/// Reads a bundle of which only the first part may be encrypted. `plain` is everything after the start, decrypted.
+fn read_part(data: &Bytes, start: usize, plain: &[u8], method: Method, expected: Option<usize>) -> Option<Unlocked> {
+    let hidden = &data[start..];
     let expected = expected.and_then(|end| end.min(data.len()).checked_sub(start));
-    let ends = expected.into_iter().chain(scored.into_iter().map(|(_, end)| end));
+    let ends = expected.into_iter().chain(likely_ends(hidden, plain, start));
     let (entries, end) = ends.into_iter().find_map(|end| {
         let mut head = hidden[..SHORTEST].to_vec();
         let count = end.min(SHORTEST);
@@ -588,6 +602,60 @@ fn open_aes(data: &Bytes, clues: &Clues) -> Option<Unlocked> {
     })
 }
 
+/// Opens a file of another kind, whose first bytes are always the same. At least 32 of them have to be known. `is_right`
+/// looks at the whole file.
+pub fn unlock_known(data: &Bytes, known: &[u8], clues: &Clues, is_right: &(dyn Fn(&Bytes) -> bool + Sync)) -> Option<(Method, Bytes)> {
+    let [first, second] = *known.as_chunks::<16>().0.first_chunk()?;
+    if data.len() < known.len() + 16 {
+        return None;
+    }
+    let read = |start: usize, plain: &[u8], method: Method| {
+        let hidden = &data[start..];
+        let whole = |end: usize| Bytes::from([&plain[..end], &hidden[end..]].concat());
+        likely_ends(hidden, plain, start).into_iter().map(whole).find(|file| is_right(file)).map(|file| (method, file))
+    };
+    let searched = &data[..data.len().min(SEARCHED)];
+    if let Some(start) = searched.windows(known.len()).position(|w| w == known) {
+        let file = data.slice(start..);
+        return is_right(&file).then_some((Method::Offset, file));
+    }
+    let known: Vec<Option<u8>> = known.iter().copied().map(Some).collect();
+    for length in [known.len(), 32, 16] {
+        let read = |plain: &[u8], method| read(0, plain, method);
+        if let Some(found) = open_known_stream(data, 0, &known[..length], clues, true, &read) {
+            return Some(found);
+        }
+    }
+    clues.keys.par_iter().find_map_first(|key| {
+        let aes = Aes::new(&key.bytes)?;
+        // The initial value is often in front of the data.
+        [0, 16].into_iter().find_map(|start| {
+            let hidden = &data[start..];
+            let blocks = hidden.as_chunks::<16>().0;
+            let decrypted = [aes.decrypt(&blocks[0]), aes.decrypt(&blocks[1])];
+            let read = |mode, plain: Vec<u8>| read(start, &plain, Method::Aes(mode, key.clone()));
+            if decrypted == [first, second] {
+                return read(Mode::Ecb, Aes::each_block(hidden, |_, block| aes.decrypt(block)));
+            }
+            if xor(&decrypted[1], &blocks[0]) == second {
+                let mut last = xor(&decrypted[0], &first);
+                let plain = Aes::each_block(hidden, |_, block| {
+                    let plain = xor(&aes.decrypt(block), &last);
+                    last = *block;
+                    plain
+                });
+                return read(Mode::Cbc, plain);
+            }
+            let [counter, next] = [(0, first), (1, second)].map(|(i, known)| aes.decrypt(&xor(&blocks[i], &known)));
+            let numbers = [(u128::from_be_bytes as fn(Block) -> u128, false), (u128::from_le_bytes, true)];
+            numbers.into_iter().find_map(|(number, is_little)| {
+                let is_next = number(counter).wrapping_add(1) == number(next);
+                if is_next { read(Mode::Ctr, aes.count(hidden, number(counter), is_little)) } else { None }
+            })
+        })
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -696,6 +764,33 @@ mod tests {
             }
             assert_eq!(opened(hidden, &original, &[], &["wrong"]), None);
         }
+    }
+
+    #[test]
+    fn other_files_with_a_known_start_are_opened() {
+        let known: Vec<u8> = (0..64).map(|i| i * 3 + 1).collect();
+        let original = [&known[..], &[0; 200], b"the end of the file", &[1; 101]].concat();
+        let key = Key::all_of("a key of 16 byte").remove(0);
+        let keys = [Key::all_of("wrong key 16byte").remove(0), key.clone()];
+        let method = |hidden: Vec<u8>| {
+            let clues = Clues { keys: &keys, ..Default::default() };
+            let (method, file) = unlock_known(&hidden.into(), &known, &clues, &|file| file.windows(7).any(|w| w == b"the end"))?;
+            assert!(file.starts_with(&original[..350]));
+            Some(method)
+        };
+        let aes = Aes::new(&key.bytes).unwrap();
+        assert_eq!(method(Aes::each_block(&original, |_, b| aes.encrypt(b))), Some(Method::Aes(Mode::Ecb, key.clone())));
+        let mut last = *b"any other vector";
+        let hidden = Aes::each_block(&original, |_, b| {
+            last = aes.encrypt(&xor(b, &last));
+            last
+        });
+        assert_eq!(method([&b"any other vector"[..], &hidden].concat()), Some(Method::Aes(Mode::Cbc, key.clone())));
+        assert_eq!(method(hidden), Some(Method::Aes(Mode::Cbc, key.clone())));
+        assert_eq!(method(aes.count(&original, 0xff, false)), Some(Method::Aes(Mode::Ctr, key.clone())));
+        assert_eq!(method([&[9; 10], &original[..]].concat()), Some(Method::Offset));
+        assert_eq!(method(vec![9; 500]), None);
+        assert_eq!(method(known[..40].to_vec()), None);
     }
 
     #[test]

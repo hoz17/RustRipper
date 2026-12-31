@@ -54,6 +54,7 @@ fn type_files(code: &Code, assembly: &Assembly) -> Vec<(String, TypeId)> {
             || is_generated(definition)
                 && (&*definition.name != "<Module>" || definition.methods.iter().all(|m| &*m.name == ".cctor"))
             || is_added_by_compiler(definition)
+            || code.needless.contains(&id)
         {
             continue;
         }

@@ -373,6 +373,7 @@ impl DotNet {
                 });
             }
         }
+        self.proxies().restore(&mut result);
         Ok(Some(result))
     }
 }

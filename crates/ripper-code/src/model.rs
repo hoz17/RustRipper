@@ -19,6 +19,8 @@ pub struct Code {
     friends: OnceLock<HashSet<(u32, u32)>>,
     /// The names in the files of the game, for methods which have got another one
     former_names: HashMap<MethodId, Arc<str>>,
+    /// Types which only hid what other code does, and which are not used any more
+    pub needless: HashSet<TypeId>,
 }
 
 #[derive(Clone, Debug, Default)]

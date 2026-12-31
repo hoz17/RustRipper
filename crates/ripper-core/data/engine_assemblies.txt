@@ -18,7 +18,6 @@ I18N.Other
 I18N.Rare
 I18N.West
 IBM.Data.DB2
-ICSharpCode.SharpZipLib
 Microsoft.Build
 Microsoft.Build.Engine
 Microsoft.Build.Framework

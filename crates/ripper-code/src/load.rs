@@ -9,16 +9,18 @@ use ripper_core::game::GameCode;
 use ripper_core::options::{OpenOptions, PackageSource, ScriptDetail};
 use ripper_core::project::{Project, ScriptSources};
 use ripper_core::{Game, Progress};
-use ripper_io::{Error, Result, UnityVersion, bail};
+use ripper_io::{Bytes, Error, Result, UnityVersion, bail};
 
 use crate::arm64::program::Program;
+use crate::ast::TypeBodies;
 use crate::binary::Binary;
 use crate::decompile::Decompiler;
 use crate::dotnet::{DotNet, Module};
 use crate::il::DotNetCode;
 use crate::il2cpp::Il2Cpp;
+use crate::loaded;
 use crate::metadata::Metadata;
-use crate::model::Code;
+use crate::model::{Code, TypeId};
 use crate::packages::Packages;
 use crate::repair::find_editor;
 use crate::script_types::ScriptTypeFinder;
@@ -29,11 +31,32 @@ use crate::sources::Sources;
 pub struct GameSource {
     pub code: Arc<Code>,
     pub origin: Origin,
+    /// What could not be read
+    pub problems: Vec<String>,
 }
 
 pub enum Origin {
     DotNet(DotNet),
     Il2Cpp(Box<Il2Cpp>),
+    /// The game loads assemblies itself, in addition to the code in the program. Their types come after the other ones.
+    Both(Box<Il2Cpp>, DotNet),
+}
+
+/// Takes the code of types from the program or from assemblies, depending on where they are.
+struct BothBodies {
+    program: Option<Arc<dyn BodySource>>,
+    assemblies: Arc<dyn BodySource>,
+    /// The first type from an assembly
+    first: TypeId,
+}
+
+impl BodySource for BothBodies {
+    fn bodies(&self, of: TypeId) -> TypeBodies {
+        if of >= self.first {
+            return self.assemblies.bodies(of);
+        }
+        self.program.as_ref().map(|program| program.bodies(of)).unwrap_or_default()
+    }
 }
 
 /// A game which was opened
@@ -52,13 +75,14 @@ pub fn open<P: AsRef<Path>>(paths: &[P], options: &OpenOptions, progress: &Progr
     if game.assets().next().is_none() {
         bail!("no assets of a Unity game were found");
     }
-    let source = GameSource::read(&game, progress);
+    let source = GameSource::read_with_key(&game, options.key.as_deref(), progress);
     progress.check()?;
     let needs_server = game.remote.lists.iter().any(|list| !list.variables().is_empty());
     let servers = if needs_server { likely_servers(texts(&game.code, game.version)) } else { Vec::new() };
     let mut scripts: Option<Arc<dyn ScriptSources>> = None;
     let code_error = match source {
         Ok(mut source) => {
+            game.problems.append(&mut source.problems);
             let uses_packages = options.scripts != ScriptDetail::None && options.packages != PackageSource::Game;
             let has_downloads = options.packages == PackageSource::Original;
             let packages =
@@ -125,26 +149,61 @@ fn likely_servers(texts: Vec<String>) -> Vec<String> {
 impl GameSource {
     /// Reads the code of a game. An error means that the scripts are missing, but the assets can be used anyway.
     pub fn read(game: &Game, progress: &Progress) -> Result<Self> {
+        Self::read_with_key(game, None, progress)
+    }
+
+    /// The user can know the key of encrypted assemblies.
+    pub fn read_with_key(game: &Game, key: Option<&str>, progress: &Progress) -> Result<Self> {
         progress.start("Reading code", 0);
+        let loaded::Loaded { mut modules, mut problems } = loaded::find(game, key, &|| texts(&game.code, game.version));
         let (metadata, binary) = (&game.code.metadata, &game.code.binary);
-        if let (Some(metadata), Some((path, binary))) = (metadata, binary) {
+        let read_program = |metadata: &Bytes, (path, binary): &(String, Bytes)| {
             let metadata = Metadata::read(metadata.clone(), game.version)?;
             let binary = Binary::read(binary.clone()).map_err(|e| e.within(path))?;
-            let il2cpp = Il2Cpp::new(binary, metadata)?;
+            Il2Cpp::new(binary, metadata)
+        };
+        let program = match (metadata, binary) {
+            (Some(metadata), Some(binary)) => match read_program(metadata, binary) {
+                Ok(program) => Some(program),
+                Err(error) if modules.is_empty() => return Err(error),
+                Err(error) => {
+                    problems.push(format!("The code in the program could not be read: {error}"));
+                    None
+                }
+            },
+            _ => None,
+        };
+        if let Some(il2cpp) = program {
             let mut code = il2cpp.to_code();
+            // Games also load the assemblies of the program again, but only to get more information about them.
+            modules.retain(|module| code.assemblies.iter().all(|assembly| assembly.name != module.name));
+            let loaded = (!modules.is_empty()).then(|| {
+                let mut dotnet = DotNet::new(modules);
+                dotnet.add_to(&mut code);
+                dotnet.undo_proxies(&mut code);
+                dotnet
+            });
             code.name_accessors();
             for assembly in &mut code.assemblies {
                 assembly.is_engine = ripper_core::assemblies::engine_assembly(&assembly.name, game.version).is_some();
             }
-            return Ok(Self { code: Arc::new(code), origin: Origin::Il2Cpp(Box::new(il2cpp)) });
+            let il2cpp = Box::new(il2cpp);
+            let origin = match loaded {
+                Some(dotnet) => Origin::Both(il2cpp, dotnet),
+                None => Origin::Il2Cpp(il2cpp),
+            };
+            return Ok(Self { code: Arc::new(code), origin, problems });
         }
-        if game.code.assemblies.is_empty() {
+        if game.code.assemblies.is_empty() && modules.is_empty() {
             bail!("the game has no code which can be read");
         }
-        let mut dotnet = DotNet::read(&game.code.assemblies);
+        // The assemblies which the game loads are newer than others with the same name.
+        modules.extend(DotNet::read(&game.code.assemblies).modules);
+        let mut dotnet = DotNet::new(modules);
         let mut code = dotnet.to_code();
+        dotnet.undo_proxies(&mut code);
         code.name_accessors();
-        Ok(Self { code: Arc::new(code), origin: Origin::DotNet(dotnet) })
+        Ok(Self { code: Arc::new(code), origin: Origin::DotNet(dotnet), problems })
     }
 
     /// Finds the packages of an installed editor which can replace a part of the code. The editor must have the same version
@@ -170,12 +229,21 @@ impl GameSource {
 
     /// What turns the code of methods into C#
     pub fn into_bodies(self) -> Option<Arc<dyn BodySource>> {
+        let code = self.code;
+        let of_assemblies = |dotnet| -> Arc<dyn BodySource> {
+            let il = DotNetCode { code: code.clone(), dotnet };
+            Arc::new(Decompiler::new(code.clone(), Box::new(il)))
+        };
+        let of_program = |il2cpp: Il2Cpp| -> Option<Arc<dyn BodySource>> {
+            Some(Arc::new(Decompiler::for_program(Program::new(code.clone(), il2cpp)?)))
+        };
         match self.origin {
-            Origin::DotNet(dotnet) => {
-                let il = DotNetCode { code: self.code.clone(), dotnet };
-                Some(Arc::new(Decompiler::new(self.code, Box::new(il))))
+            Origin::DotNet(dotnet) => Some(of_assemblies(dotnet)),
+            Origin::Il2Cpp(il2cpp) => of_program(*il2cpp),
+            Origin::Both(il2cpp, dotnet) => {
+                let first = dotnet.modules.first().map_or(TypeId::MAX, |module| module.first_type);
+                Some(Arc::new(BothBodies { program: of_program(*il2cpp), assemblies: of_assemblies(dotnet), first }))
             }
-            Origin::Il2Cpp(il2cpp) => Some(Arc::new(Decompiler::for_program(Program::new(self.code, *il2cpp)?))),
         }
     }
 

@@ -67,6 +67,8 @@ pub struct ScriptName {
 pub struct GameCode {
     /// The names and contents of .NET assemblies.
     pub assemblies: Vec<(String, Bytes)>,
+    /// Files which look like assemblies that the game loads itself, for example to update its code. They can be encrypted.
+    pub loaded: Vec<(String, Bytes)>,
     /// `global-metadata.dat`
     pub metadata: Option<Bytes>,
     /// `libil2cpp.so`, `GameAssembly.dll` and so on
@@ -103,6 +105,11 @@ enum Found {
         data: Bytes,
     },
     Assembly {
+        name: String,
+        data: Bytes,
+    },
+    /// A file which the game loads as an assembly itself
+    Loaded {
         name: String,
         data: Bytes,
     },
@@ -228,6 +235,7 @@ impl Game {
                 }
             }
             Found::Assembly { name, data } => self.code.assemblies.push((name, data)),
+            Found::Loaded { name, data } => self.code.loaded.push((name, data)),
             Found::Metadata(data) => self.code.metadata = Some(data),
             Found::Binary { path, data } => {
                 // The code can only be recovered from 64-bit ARM code.
@@ -575,10 +583,20 @@ fn examine(path: &str, bundle: Option<&str>, data: Bytes, found: &mut Vec<Found>
         found.push(Found::Binary { path: path.to_owned(), data });
     } else if lower.ends_with(".dll") && data.starts_with(b"MZ") && path.to_lowercase().contains("managed/") {
         found.push(Found::Assembly { name: name.to_owned(), data });
+    } else if is_loaded_assembly(&path.to_lowercase()) && bundle.is_none() {
+        found.push(Found::Loaded { name: name.to_owned(), data });
     } else if lower.ends_with(".ress") || lower.ends_with(".resource") || lower.ends_with(".resources") || bundle.is_some() {
         found.push(Found::Resource { name: name.to_owned(), data });
     }
     Ok(())
+}
+
+/// Whether the game itself loads a file as an assembly, according to its path in small letters. Unity copies such files from
+/// `StreamingAssets`, which has another name in packages for phones.
+fn is_loaded_assembly(path: &str) -> bool {
+    let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+    let has_folder = folder.split('/').any(|part| matches!(part, "streamingassets" | "assets" | "raw"));
+    has_folder && !folder.contains("managed") && (name.ends_with(".dll") || name.contains(".dll."))
 }
 
 /// Looks at the files of an archive.
@@ -626,6 +644,17 @@ mod tests {
         let mut names = vec!["level10", "level2", "sharedassets1.assets", "level1"];
         names.sort_by_key(|n| natural_key(n));
         assert_eq!(names, ["level1", "level2", "level10", "sharedassets1.assets"]);
+    }
+
+    #[test]
+    fn assemblies_which_a_game_loads_are_recognized() {
+        for path in ["game_data/streamingassets/hot/a.dll.bytes", "assets/a.dll", "payload/game.app/data/raw/a.dll.bytes"] {
+            assert!(is_loaded_assembly(path), "{path}");
+        }
+        // The first two are the program itself.
+        for path in ["game_data/managed/a.dll", "assets/bin/data/managed/a.dll", "plugins/a.dll", "assets/a.dllx", "a.dll"] {
+            assert!(!is_loaded_assembly(path), "{path}");
+        }
     }
 
     #[test]
