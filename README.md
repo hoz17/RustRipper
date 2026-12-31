@@ -61,7 +61,7 @@ The pictures show *Trash Dash*, the [Endless Runner Sample Game](https://github.
 | Encrypted asset bundles | 🟡 XOR, additions, AES and the encryption of the Chinese version of Unity, if the key can be found or is given. See [the guide](docs/user-guide.md#encrypted-asset-bundles) |
 | Bundles on the server of a game | ✅ Listed and downloaded for Addressables, YooAsset and asset bundles of Unity, then opened with the game. The address must be entered if the game only gets it when it runs. See [the guide](docs/user-guide.md#bundles-on-the-server) |
 | Android devices and emulators | ✅ The APK of an installed game is copied with `adb` and opened |
-| Windows x64 and x86, macOS on Apple silicon | ✅ Tried with games, with the same results |
+| Windows x64, macOS on Apple silicon | ✅ Tried with games, with the same results |
 | Windows on ARM64 | 🟡 Built, but not tried on such a computer |
 | Linux x64 | 🟡 Tried with one game in Ubuntu 22.04 under WSL, with the same results. Not tried on a computer with only Linux |
 | Languages, new versions | English and Vietnamese. New versions are found while the app is open, which can be turned off |
@@ -91,7 +91,6 @@ The [releases](https://github.com/hoz17/RustRipper/releases) have a file for eac
 | File | Computer |
 |---|---|
 | `RustRipper-<version>.zip` | Windows 10 or 11, x64. This is the right one for most computers. |
-| `RustRipper-<version>-windows-x86.zip` | Windows 10, 32 bits. Games with more than 2.6 GB of files need the version for x64. |
 | `RustRipper-<version>-windows-arm64.zip` | Windows 11 on ARM. It is built with the others, but nobody has tried it on such a computer yet. |
 | `RustRipper-<version>-macos-arm64.zip` | macOS on Apple silicon |
 | `RustRipper-<version>-linux-x64.tar.gz` | Linux on x64 with glibc 2.35 or newer, for example Ubuntu 22.04. The app needs X11 or Wayland, OpenGL and ALSA (`libasound2`). |

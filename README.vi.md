@@ -61,7 +61,7 @@
 | Asset bundle bị mã hóa | 🟡 XOR, cộng trừ, AES và mã hóa của bản Unity Trung Quốc, nếu tìm được khóa hoặc bạn nhập khóa. Xem [bên dưới](#asset-bundle-bị-mã-hóa) |
 | Bundle trên server của game | ✅ Liệt kê và tải bundle của Addressables, YooAsset và AssetBundle của Unity, rồi mở cùng game. Nếu game chỉ nhận địa chỉ lúc chạy thì bạn phải nhập. Xem [bên dưới](#bundle-trên-server) |
 | Máy Android và máy ảo | ✅ Kéo APK của game đã cài qua `adb` rồi mở |
-| Windows x64 và x86, macOS Apple Silicon | ✅ Đã thử với game, kết quả giống nhau |
+| Windows x64, macOS Apple Silicon | ✅ Đã thử với game, kết quả giống nhau |
 | Windows ARM64 | 🟡 Build được, chưa thử trên máy thật |
 | Linux x64 | 🟡 Đã thử với một game trên Ubuntu 22.04 trong WSL, kết quả giống nhau. Chưa thử trên máy chỉ cài Linux |
 | Ngôn ngữ, bản mới | Tiếng Anh và tiếng Việt. App tìm bản mới khi đang mở, tắt được |
@@ -91,7 +91,6 @@ Tải file hợp với máy ở trang [releases](https://github.com/hoz17/RustRi
 | File | Máy |
 |---|---|
 | `RustRipper-<phiên bản>.zip` | Windows 10 hoặc 11, x64. Đa số máy dùng bản này |
-| `RustRipper-<phiên bản>-windows-x86.zip` | Windows 10 32-bit. Game có hơn 2,6 GB file thì cần bản x64 |
 | `RustRipper-<phiên bản>-windows-arm64.zip` | Windows 11 trên chip ARM. Bản này chưa được thử trên máy thật |
 | `RustRipper-<phiên bản>-macos-arm64.zip` | macOS trên Apple Silicon |
 | `RustRipper-<phiên bản>-linux-x64.tar.gz` | Linux x64 có glibc 2.35 trở lên, ví dụ Ubuntu 22.04. App cần X11 hoặc Wayland, OpenGL và ALSA (`libasound2`) |
