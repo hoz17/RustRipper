@@ -11,6 +11,7 @@ flate2 = { version = "1.1.11", default-features = false, features = ["rust_backe
 glam.workspace = true
 half = "2.7.1"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "tga", "bmp"] }
+lewton = { version = "0.10.2", default-features = false }
 rayon.workspace = true
 ripper-io.workspace = true
 ripper-shader.workspace = true

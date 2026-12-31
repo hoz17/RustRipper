@@ -244,7 +244,7 @@ Thư mục xuất ra có cấu trúc của project Unity: `Assets`, `Packages`, 
 |---|---|
 | Texture | PNG, hoặc TGA, BMP, JPEG nếu chọn trong cài đặt |
 | Sprite | `.asset`, trỏ tới texture |
-| Âm thanh | OGG, WAV hoặc MP3, tùy cách game lưu, hoặc luôn là WAV nếu chọn trong cài đặt |
+| Âm thanh | OGG, WAV hoặc MP3, tùy cách game lưu, hoặc luôn là WAV nếu chọn trong cài đặt. Âm thanh nhiều hơn hai kênh luôn là WAV |
 | Video, font, văn bản | Dữ liệu gốc |
 | Mesh, material, prefab, scene, asset khác | Định dạng văn bản của Unity |
 | Script | C#, mỗi assembly có một file `.asmdef` |

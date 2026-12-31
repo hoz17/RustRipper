@@ -847,6 +847,13 @@ fn find_paths(game: &Game, summaries: &[Summary], folders: Folders) -> HashMap<A
     result
 }
 
+/// The name of a file without its extension, and the extension. The paths of resources do not have one, so a dot in them
+/// belongs to the name. They have small letters only, but the name of the asset has the right ones.
+fn original_name(file: &str, name: &str, has_extension: bool) -> (String, Option<String>) {
+    let (stem, extension) = file.rsplit_once('.').filter(|_| has_extension).map_or((file, None), |(s, e)| (s, Some(e.to_owned())));
+    (if name.eq_ignore_ascii_case(stem) { name } else { stem }.to_owned(), extension)
+}
+
 fn with_assets_folder(path: &str) -> String {
     let path = path.trim_start_matches('/');
     match path.get(..7) {
@@ -875,10 +882,9 @@ impl Builder<'_> {
             Some(original) => {
                 let path = fix_path(&original.path);
                 let (folder, file) = path.rsplit_once('/').unwrap_or(("Assets", &path));
-                let (stem, extension) = file.rsplit_once('.').map_or((file, None), |(s, e)| (s, Some(e.to_owned())));
-                // The paths of resources have small letters only, but the name of the asset has the right ones.
-                let fixed = fix_file_name(name);
-                let stem = if fixed.eq_ignore_ascii_case(stem) { fixed } else { stem.to_owned() };
+                // The names of text files often have an extension which Unity does not know.
+                let has_extension = original.bundle.is_some() || kind == FileKind::Text;
+                let (stem, extension) = original_name(file, &fix_file_name(name), has_extension);
                 (folder.to_owned(), stem, extension)
             }
             None => (format!("Assets/{class_name}"), fix_file_name(name.rsplit_once('/').map_or(name, |_| name)), None),
@@ -1180,6 +1186,14 @@ mod tests {
     fn names_of_importers_have_no_prefix() {
         assert_eq!(importer_line("  - m_SerializedVersion: 2"), "  - serializedVersion: 2");
         assert_eq!(importer_line("  userData:"), "  userData:");
+    }
+
+    #[test]
+    fn dots_in_the_names_of_resources_stay() {
+        let name = |file, name, has_extension| original_name(file, name, has_extension);
+        assert_eq!(name("bomb_v2.0.0_sound", "Bomb_v2.0.0_Sound", false), ("Bomb_v2.0.0_Sound".to_owned(), None));
+        assert_eq!(name("bomb_v2.0.wav", "Bomb_v2.0", true), ("Bomb_v2.0".to_owned(), Some("wav".to_owned())));
+        assert_eq!(name("icon", "other", true), ("icon".to_owned(), None));
     }
 
     #[test]

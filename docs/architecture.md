@@ -59,6 +59,8 @@ flowchart LR
 
 **Only crates in pure Rust are used.** Nobody needs a C compiler to build the program, and it is a single file without other libraries. Videos are the exception: they are decoded by Windows (`video_reader.rs`).
 
+**Two crates decode Vorbis.** `symphonia` decodes sounds with one or two channels, and other files. It joins more channels in the wrong order, so `lewton` decodes these.
+
 **One crate is a corrected copy.** `vendor/texture2ddecoder` decodes the blocks of textures. The version on crates.io gives wrong values on computers with 32 bits. `CHANGES.md` in the folder lists the changed lines.
 
 ## The window

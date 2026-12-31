@@ -402,6 +402,14 @@ impl Metadata {
             field_references: Vec::new(),
         };
         result.read_tables()?;
+        // Some games only encrypt what follows after the header.
+        let count = result.types.len() as i64;
+        let is_valid = |image: &ImageDef| {
+            image.type_count == 0 || image.first_type >= 0 && i64::from(image.first_type) + i64::from(image.type_count) <= count
+        };
+        if !result.images.iter().all(is_valid) {
+            bail!("global-metadata.dat is encrypted or damaged");
+        }
         Ok(result)
     }
 

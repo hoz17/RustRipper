@@ -12,6 +12,8 @@ use crate::game::{AssetId, Game};
 pub struct Sound {
     pub extension: &'static str,
     pub data: Bytes,
+    /// The number of samples of each channel, if the game knows it. Packets have a fixed size, so the last one can contain more.
+    length: Option<usize>,
 }
 
 /// Reads the sound of an audio clip.
@@ -37,15 +39,30 @@ fn clip_data(game: &Game, clip: &Value) -> Result<Bytes> {
 
 /// Converts a sound to a WAV file. Formats which cannot be decoded, such as those of trackers, stay as they are.
 pub fn to_wave(sound: Sound) -> Result<Sound> {
-    use symphonia::core::{audio::SampleBuffer, errors::Error as DecodeError, formats::FormatOptions, io::MediaSourceStream, probe::Hint};
     if !["ogg", "mp3", "m4a"].contains(&sound.extension) {
         return Ok(sound);
     }
-    let failed = |error: DecodeError| Error::new(format!("{}: {error}", sound.extension));
-    let source = MediaSourceStream::new(Box::new(std::io::Cursor::new(sound.data.clone())), Default::default());
+    let length = sound.length.or_else(|| ogg_length(&sound.data));
+    let Decoded { mut samples, channels, sample_rate } = decode_file(sound.extension, sound.data, length.is_some())?;
+    samples.truncate(length.unwrap_or(usize::MAX).saturating_mul(channels));
+    Ok(Sound { extension: "wav", data: wave_file(1, 16, channels, sample_rate, &wave_samples(&samples)).into(), length })
+}
+
+/// The samples of all channels one after the other
+struct Decoded {
+    samples: Vec<i16>,
+    channels: usize,
+    sample_rate: u32,
+}
+
+/// Decodes a sound file. The end is only cut off if the length is not known, because it is estimated for MP3 files.
+fn decode_file(extension: &str, data: Bytes, is_length_known: bool) -> Result<Decoded> {
+    use symphonia::core::{audio::SampleBuffer, errors::Error as DecodeError, formats::FormatOptions, io::MediaSourceStream, probe::Hint};
+    let failed = |error: DecodeError| Error::new(format!("{extension}: {error}"));
+    let source = MediaSourceStream::new(Box::new(std::io::Cursor::new(data)), Default::default());
     let mut hint = Hint::new();
-    hint.with_extension(sound.extension);
-    let options = FormatOptions { enable_gapless: true, ..Default::default() };
+    hint.with_extension(extension);
+    let options = FormatOptions { enable_gapless: !is_length_known, ..Default::default() };
     let mut format = symphonia::default::get_probe().format(&hint, source, &options, &Default::default()).map_err(failed)?.format;
     let track = format.default_track().ok_or_else(|| Error::new("the sound has no track"))?;
     let id = track.id;
@@ -77,7 +94,14 @@ pub fn to_wave(sound: Sound) -> Result<Sound> {
     if channels == 0 {
         bail!("the sound is empty");
     }
-    Ok(Sound { extension: "wav", data: wave_file(1, 16, channels, sample_rate, &wave_samples(&samples)).into() })
+    Ok(Decoded { samples, channels, sample_rate })
+}
+
+/// The number of samples in an Ogg file, which its last page has
+fn ogg_length(data: &[u8]) -> Option<usize> {
+    let start = data.windows(4).rposition(|part| part == b"OggS").filter(|_| data.starts_with(b"OggS"))?;
+    let length = u64::from_le_bytes(data.get(start + 6..start + 14)?.try_into().ok()?);
+    usize::try_from(length).ok().filter(|&length| length > 0)
 }
 
 fn wave_samples(samples: &[i16]) -> Vec<u8> {
@@ -118,7 +142,7 @@ pub fn decode(data: Bytes) -> Result<Sound> {
         data if data.get(1080..1084) == Some(b"M.K.") => "mod",
         _ => bail!("unknown audio format"),
     };
-    Ok(Sound { extension, data })
+    Ok(Sound { extension, data, length: None })
 }
 
 struct Stream {
@@ -187,7 +211,8 @@ fn decode_sound_bank(data: &[u8]) -> Result<Sound> {
     }
     reader.seek(start + headers_size + names_size + offset)?;
     let data = reader.bytes(size.min(reader.remaining()))?;
-    let sound = |extension, data: Vec<u8>| Ok(Sound { extension, data: data.into() });
+    let length = Some(stream.samples).filter(|&samples| samples > 0);
+    let sound = |extension, data: Vec<u8>| Ok(Sound { extension, data: data.into(), length });
     match format {
         1 => sound("wav", stream.wave(1, 8, data)),
         2 => sound("wav", stream.wave(1, 16, data)),
@@ -196,7 +221,10 @@ fn decode_sound_bank(data: &[u8]) -> Result<Sound> {
         5 => sound("wav", stream.wave(3, 32, data)),
         6 => sound("wav", stream.wave_16(&stream.decode_gamecube(data)?)),
         7 => sound("wav", stream.wave_16(&stream.decode_ima(data))),
-        11 => sound("mp3", copy_mpeg_frames(data)?),
+        // MP3 files have no more than two channels, and the channels of Vorbis files have another order.
+        11 if stream.channels > 2 => sound("wav", stream.wave_16(&stream.decode_mpeg(data)?)),
+        11 => sound("mp3", mpeg_frames(data)?.concat()),
+        15 if stream.channels > 2 => sound("wav", stream.wave_16(&stream.decode_vorbis(data)?)),
         15 => sound("ogg", stream.vorbis_file(data)?),
         16 => sound("wav", stream.wave_16(&stream.decode_fadpcm(data))),
         _ => bail!(
@@ -234,14 +262,13 @@ impl Stream {
         let run = if channels > 2 { 2 } else { 4 };
         for (block, output) in data.chunks_exact(36 * channels).zip(result.chunks_exact_mut(64 * channels)) {
             for channel in 0..channels {
-                let header = &block[channel * 4..];
-                let mut sample = i32::from(i16::from_le_bytes([header[0], header[1]]));
-                let mut index = i32::from(header[2]).clamp(0, 88);
+                let byte = |i: usize| block[(i / run * channels + channel) * run + i % run];
+                let mut sample = i32::from(i16::from_le_bytes([byte(0), byte(1)]));
+                let mut index = i32::from(byte(2)).clamp(0, 88);
                 output[channel] = sample as i16;
                 for i in 0..63 {
-                    let position = i / 2;
-                    let byte = block[channels * 4 + position / run * run * channels + channel * run + position % run];
-                    let nibble = i32::from(if i % 2 == 0 { byte & 15 } else { byte >> 4 });
+                    let value = byte(4 + i / 2);
+                    let nibble = i32::from(if i % 2 == 0 { value & 15 } else { value >> 4 });
                     let step = STEPS[index as usize];
                     let mut delta = step >> 3;
                     for bit in 0..3 {
@@ -315,18 +342,41 @@ impl Stream {
         Ok(result)
     }
 
+    /// More than two channels are in several streams, whose frames alternate.
+    fn decode_mpeg(&self, data: &[u8]) -> Result<Vec<i16>> {
+        let frames = mpeg_frames(data)?;
+        let is_mono = frames[0][3] >> 6 == 3;
+        let count = self.channels.div_ceil(if is_mono { 1 } else { 2 });
+        let mut result = vec![0i16; self.samples * self.channels];
+        for stream in 0..count {
+            let frames: Vec<&[u8]> = frames.iter().skip(stream).step_by(count).copied().collect();
+            if frames.is_empty() {
+                break;
+            }
+            let part = decode_file("mp3", frames.concat().into(), true)?;
+            let first = stream * if is_mono { 1 } else { 2 };
+            for (output, input) in result.chunks_exact_mut(self.channels).zip(part.samples.chunks_exact(part.channels)) {
+                output[first..].iter_mut().zip(input).for_each(|(output, input)| *output = *input);
+            }
+        }
+        Ok(result)
+    }
+
     /// Sound banks only contain the packets of Vorbis files. The headers have to be added.
-    fn vorbis_file(&self, data: &[u8]) -> Result<Vec<u8>> {
+    fn vorbis_headers(&self) -> Result<(Vec<u8>, &'static [u8])> {
         let checksum = self.vorbis_setup.ok_or_else(|| Error::new("the sound does not name its Vorbis headers"))?;
         let setup = *VORBIS_HEADERS.get(&checksum).ok_or_else(|| Error::new(format!("the Vorbis headers {checksum:08x} are not known")))?;
-        const SMALL: u64 = 256;
-        const LARGE: u64 = 2048;
         let mut identification = b"\x01vorbis\0\0\0\0".to_vec();
         identification.push(self.channels as u8);
         identification.extend(self.sample_rate.to_le_bytes());
         identification.extend([0; 12]);
-        identification.push((LARGE.ilog2() << 4 | SMALL.ilog2()) as u8);
+        identification.push((LARGE_BLOCK.ilog2() << 4 | SMALL_BLOCK.ilog2()) as u8);
         identification.push(1);
+        Ok((identification, setup))
+    }
+
+    fn vorbis_file(&self, data: &[u8]) -> Result<Vec<u8>> {
+        let (identification, setup) = self.vorbis_headers()?;
         let comment = b"\x03vorbis\x0a\0\0\0RustRipper\0\0\0\0\x01";
 
         let mut writer = OggWriter::default();
@@ -337,27 +387,61 @@ impl Stream {
         writer.flush(false);
         let modes = read_mode_sizes(setup)?;
         let mode_bits = (modes.len() as u32).next_power_of_two().ilog2();
-        let mut reader = Reader::little(data);
-        let (mut position, mut previous) = (0, 0);
-        while reader.remaining() >= 2 {
-            let size = reader.u16()?;
-            if size == 0 || size == u16::MAX {
-                break;
-            }
-            let Ok(packet) = reader.bytes(size.into()) else {
-                break;
-            };
+        let length = if self.samples > 0 { self.samples as u64 } else { u64::MAX };
+        let (mut position, mut previous, mut has_first_page) = (0, 0, false);
+        for packet in vorbis_packets(data) {
             let mode = usize::from(packet[0] >> 1) & ((1 << mode_bits) - 1);
-            let current = if modes.get(mode).copied().unwrap_or(false) { LARGE } else { SMALL };
+            let current = if modes.get(mode).copied().unwrap_or(false) { LARGE_BLOCK } else { SMALL_BLOCK };
             if previous != 0 {
                 position += previous / 4 + current / 4;
             }
             previous = current;
-            writer.packet(packet, position.min(self.samples as u64));
+            writer.packet(packet, position.min(length));
+            // Players only cut off the end of the last page, so nothing may follow after the end of the sound.
+            if position >= length {
+                break;
+            }
+            // Players which use FFmpeg only find the end of a short sound if there is a page before the last one.
+            if position > 0 && !has_first_page {
+                writer.flush(false);
+                has_first_page = true;
+            }
         }
         writer.flush(true);
         Ok(writer.file)
     }
+
+    /// Symphonia mixes more than two channels up, because it joins pairs of channels in the wrong order.
+    fn decode_vorbis(&self, data: &[u8]) -> Result<Vec<i16>> {
+        use lewton::audio::{PreviousWindowRight, read_audio_packet};
+        use lewton::header::{read_header_ident, read_header_setup};
+        let (identification, setup) = self.vorbis_headers()?;
+        let failed = |error| Error::new(format!("invalid Vorbis headers: {error}"));
+        let identification = read_header_ident(&identification).map_err(failed)?;
+        let sizes = (identification.blocksize_0, identification.blocksize_1);
+        let setup = read_header_setup(setup, identification.audio_channels, sizes).map_err(failed)?;
+        let mut window = PreviousWindowRight::new();
+        let mut samples = Vec::with_capacity(self.samples * self.channels);
+        for packet in vorbis_packets(data) {
+            // A damaged part does not make the others useless.
+            let Ok(part) = read_audio_packet(&identification, &setup, packet, &mut window) else { continue };
+            let count = part.iter().map(Vec::len).min().unwrap_or(0);
+            samples.extend((0..count).flat_map(|i| part.iter().map(move |channel| channel[i])));
+        }
+        Ok(samples)
+    }
+}
+
+const SMALL_BLOCK: u64 = 256;
+const LARGE_BLOCK: u64 = 2048;
+
+/// The packets of a sound bank, which have their size in front
+fn vorbis_packets(data: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let mut reader = Reader::little(data);
+    std::iter::from_fn(move || {
+        let size = reader.u16().ok().filter(|&size| size != 0 && size != u16::MAX)?;
+        reader.bytes(size.into()).ok()
+    })
 }
 
 static VORBIS_HEADERS: LazyLock<HashMap<u32, &'static [u8]>> = LazyLock::new(|| {
@@ -472,9 +556,9 @@ impl OggWriter {
     }
 }
 
-/// Copies the frames without the padding between them.
-fn copy_mpeg_frames(data: &[u8]) -> Result<Vec<u8>> {
-    let mut result = Vec::with_capacity(data.len());
+/// Finds the frames, which have padding between them.
+fn mpeg_frames(data: &[u8]) -> Result<Vec<&[u8]>> {
+    let mut frames = Vec::new();
     let mut position = 0;
     while position + 4 <= data.len() {
         let header = u32::from_be_bytes([data[position], data[position + 1], data[position + 2], data[position + 3]]);
@@ -483,13 +567,13 @@ fn copy_mpeg_frames(data: &[u8]) -> Result<Vec<u8>> {
             continue;
         };
         let end = (position + size).min(data.len());
-        result.extend(&data[position..end]);
+        frames.push(&data[position..end]);
         position = end;
     }
-    if result.is_empty() {
+    if frames.is_empty() {
         bail!("the sound has no MPEG frames");
     }
-    Ok(result)
+    Ok(frames)
 }
 
 fn mpeg_frame_size(header: u32) -> Option<usize> {
@@ -563,13 +647,47 @@ mod tests {
         let mut data = frame.clone();
         data.extend([0; 3]);
         data.extend(&frame);
-        assert_eq!(copy_mpeg_frames(&data).unwrap().len(), 834);
+        assert_eq!(mpeg_frames(&data).unwrap().concat().len(), 834);
+    }
+
+    fn stream(channels: usize, samples: usize, vorbis_setup: Option<u32>) -> Stream {
+        Stream { sample_rate: 8000, channels, samples, vorbis_setup, coefficients: Vec::new() }
+    }
+
+    #[test]
+    fn nothing_follows_after_the_end_of_vorbis_sounds() {
+        let (&checksum, _) = VORBIS_HEADERS.iter().find(|(_, setup)| read_mode_sizes(setup).unwrap().len() == 2).unwrap();
+        // Every packet is empty and has a small block, which gives 128 samples together with the one before.
+        let data: Vec<u8> = (0..20).flat_map(|_| [1, 0, 0]).collect();
+        for (samples, packets) in [(300, 2), (384, 2), (385, 3)] {
+            let file = stream(1, samples, Some(checksum)).vorbis_file(&data).unwrap();
+            assert_eq!(ogg_length(&file), Some(samples));
+            // The first two packets are in the page before.
+            let last = file.windows(4).rposition(|part| part == b"OggS").unwrap();
+            assert_eq!((file[last + 5], usize::from(file[last + 26])), (4, packets), "{samples}");
+            let sound = Sound { extension: "ogg", data: file.into(), length: Some(samples) };
+            assert_eq!(to_wave(sound).unwrap().data.len(), 44 + samples * 2);
+        }
+    }
+
+    #[test]
+    fn channels_of_ima_sounds_alternate() {
+        for channels in [1, 2, 3, 6] {
+            let run = if channels > 2 { 2 } else { 4 };
+            // Each channel starts with another sample, and all of its steps are zero.
+            let channel = |c: usize| [&(c as i16 * 100 + 7).to_le_bytes()[..], &[0; 34]].concat();
+            let block: Vec<u8> =
+                (0..36 / run).flat_map(|i| (0..channels).flat_map(move |c| channel(c)[i * run..][..run].to_vec())).collect();
+            let samples = stream(channels, 64, None).decode_ima(&block);
+            for (i, sample) in samples.iter().enumerate() {
+                assert_eq!(*sample, (i % channels) as i16 * 100 + 7, "{channels} channels, sample {i}");
+            }
+        }
     }
 
     #[test]
     fn waves_have_headers() {
-        let stream = Stream { sample_rate: 8000, channels: 2, samples: 3, vorbis_setup: None, coefficients: Vec::new() };
-        let file = stream.wave_16(&[1, 2, 3, 4, 5, 6, 7, 8]);
+        let file = stream(2, 3, None).wave_16(&[1, 2, 3, 4, 5, 6, 7, 8]);
         assert_eq!(file.len(), 44 + 12);
         assert_eq!(decode(file.into()).unwrap().extension, "wav");
     }

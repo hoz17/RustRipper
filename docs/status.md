@@ -90,6 +90,12 @@ For the other methods, there was no game to try. Instead, the bundles of this ga
 
 If only the first part of the files is encrypted, the place where this ends is found by trying. In files which can hardly be compressed, a wrong place is not noticed, so the place which fits most files of the game is used for all of them. A single bundle without others can therefore have some wrong bytes in an image or a sound.
 
+### Sounds
+
+The sounds of 21 published games, 2 204 in total, were compared with what the library of FMOD decodes, and also 182 sounds which were built with Unity 6000.3 for this: PCM, ADPCM, MP3 and Vorbis with up to eight channels and rates from 8 to 96 kHz. The WAV files have the same length and the same samples, with a difference of at most 2 of 65 536 steps. The exceptions are MP3 sounds, because the decoders for them differ a little, and MP3 sounds with three or five channels, which FMOD itself does not decode correctly.
+
+Formats which only game consoles use are not supported, and Opus is not either.
+
 ### Bundles on the server
 
 | List | Tried with |
@@ -133,7 +139,7 @@ Two things are not the same: curves for a position, a rotation or a scale always
 **Encrypted games**
 
 - Repeated keys which are longer than about 35 bytes are only found if they are a name or a text in the game.
-- Encrypted serialized files outside of bundles and encrypted `global-metadata.dat` files are not supported.
+- Encrypted serialized files outside of bundles and encrypted `global-metadata.dat` files are not supported. The assets of such a game can be opened without its scripts.
 
 **Bundles on the server**
 

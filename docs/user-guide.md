@@ -148,7 +148,7 @@ The folder gets the structure of a Unity project: `Assets`, `Packages` and `Proj
 |---|---|
 | Textures | PNG, or TGA, BMP and JPEG if this is chosen in the settings |
 | Sprites | `.asset`, which refers to the texture |
-| Sounds | OGG, WAV or MP3, depending on how the game stores them, or always WAV if this is chosen |
+| Sounds | OGG, WAV or MP3, depending on how the game stores them, or always WAV if this is chosen. Sounds with more than two channels are always WAV |
 | Videos, fonts, texts | The original data |
 | Meshes, materials, prefabs, scenes, other assets | The text format of Unity |
 | Scripts | C# with an `.asmdef` file for each assembly |
