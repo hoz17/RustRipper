@@ -33,6 +33,7 @@ pub const PHYSICS_MATERIAL: i32 = 134;
 pub const SKINNED_MESH_RENDERER: i32 = 137;
 pub const BUILD_SETTINGS: i32 = 141;
 pub const ASSET_BUNDLE: i32 = 142;
+pub const ASSET_BUNDLE_MANIFEST: i32 = 290;
 pub const RESOURCE_MANAGER: i32 = 147;
 pub const PRELOAD_DATA: i32 = 150;
 pub const MOVIE_TEXTURE: i32 = 152;
@@ -76,7 +77,7 @@ pub const MANAGERS: &[(i32, &str)] = &[
     (126, "NavMeshAreas"),
     (129, "ProjectSettings"),
     (149, "NetworkManager"),
-    (290, "ClusterInputManager"),
+    (236, "ClusterInputManager"),
     (300, "RuntimeInitializeOnLoadManager"),
     (310, "UnityConnectSettings"),
     (655991488, "MultiplayerManager"),
@@ -86,10 +87,27 @@ pub const MANAGERS: &[(i32, &str)] = &[
 
 /// Objects which only exist in the files of a game, or which other files of the project replace.
 pub fn is_internal(class_id: i32) -> bool {
-    matches!(class_id, BUILD_SETTINGS | ASSET_BUNDLE | RESOURCE_MANAGER | PRELOAD_DATA | MONO_MANAGER | SHADER_NAME_REGISTRY)
+    matches!(
+        class_id,
+        BUILD_SETTINGS | ASSET_BUNDLE | ASSET_BUNDLE_MANIFEST | RESOURCE_MANAGER | PRELOAD_DATA | MONO_MANAGER | SHADER_NAME_REGISTRY
+    )
 }
 
 /// Whether objects of a class can only be a part of a scene.
 pub fn is_scene_settings(class_id: i32) -> bool {
     matches!(class_id, OCCLUSION_CULLING_SETTINGS | RENDER_SETTINGS | LIGHTMAP_SETTINGS | NAV_MESH_SETTINGS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ripper_io::UnityVersion;
+    use ripper_io::tpk::TypeDatabase;
+
+    #[test]
+    fn numbers_belong_to_the_right_classes() {
+        let name = |class_id| TypeDatabase::get().class(class_id, UnityVersion::new(2022, 3, 0)).map(|class| class.name.to_string());
+        assert_eq!(name(ASSET_BUNDLE_MANIFEST).as_deref(), Some("AssetBundleManifest"));
+        assert_eq!(name(236).as_deref(), Some("ClusterInputManager"));
+    }
 }

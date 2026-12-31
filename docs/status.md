@@ -8,6 +8,8 @@ State of 2026-12-31, after version 0.1.1. Change this file together with the cod
 |---|---|
 | Game folders, APK, XAPK, OBB, IPA, asset bundles | Works |
 | Encrypted asset bundles | Usual methods, if the key can be found or is given. See [below](#encrypted-asset-bundles) |
+| Bundles on the server of a game | Listed, downloaded and opened, if the game has a list. See [below](#bundles-on-the-server) |
+| Copying an APK from an Android device | Works with a server of `adb`. Tried with an emulator with Android 12 |
 | Textures, sprites, sounds, videos, fonts, texts | Works |
 | Meshes, prefabs, scenes, materials, other assets | Works |
 | Scripts of Mono games | Works |
@@ -88,6 +90,15 @@ For the other methods, there was no game to try. Instead, the bundles of this ga
 
 If only the first part of the files is encrypted, the place where this ends is found by trying. In files which can hardly be compressed, a wrong place is not noticed, so the place which fits most files of the game is used for all of them. A single bundle without others can therefore have some wrong bytes in an image or a sound.
 
+### Bundles on the server
+
+| List | Tried with |
+|---|---|
+| Addressables, binary catalog | A game with Addressables 2 and its real server: 21 of 22 bundles were downloaded, and the server does not have the last one. The project has 703 more files with them |
+| Addressables, JSON catalog | Only with catalogs which the tests create |
+| YooAsset 2025.8.28 | A game from which 12 bundles were removed, and a server on the same computer. The list of files is the same as the one of the whole game. Other versions are only tried with lists which the tests create |
+| `AssetBundleManifest` | Two bundles which were built with Unity 6000.3, and a server on the same computer |
+
 ### Animations
 
 The editor of Unity 6 loaded all 37 clips and 13 controllers of Trash Dash. For 8 clips, the source of the game has a file of its own. All of their curves are there, and the values differ by at most 0.00003. All controllers have the same layers, parameters, states, transitions and numbers of conditions.
@@ -123,6 +134,13 @@ Two things are not the same: curves for a position, a rotation or a scale always
 
 - Repeated keys which are longer than about 35 bytes are only found if they are a name or a text in the game.
 - Encrypted serialized files outside of bundles and encrypted `global-metadata.dat` files are not supported.
+
+**Bundles on the server**
+
+- The address of the server is not found if the game gets it from its own service, or if its texts are hidden.
+- Encrypted lists cannot be read.
+- Games which change the addresses in their code, for example with `InternalIdTransformFunc`, load their files from other places than the shown ones.
+- OBB files are not copied from Android devices.
 
 ## User interfaces
 

@@ -16,6 +16,7 @@ use crate::class;
 use crate::encrypted::{self, Keys, Locked, YOO_ASSET};
 use crate::progress::Progress;
 use crate::references;
+use crate::remote::Remote;
 
 /// An object of the game: the number of the file and the number of the object in it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -35,6 +36,8 @@ pub struct AssetFile {
     objects: HashMap<i64, u32>,
     /// The numbers of the files to which this file refers.
     externals: Vec<Option<u32>>,
+    /// Whether the file is outside of archives such as an APK
+    is_loose: bool,
 }
 
 /// Finds the fields of scripts, which are not in the files of a game.
@@ -80,7 +83,10 @@ pub struct Game {
     pub problems: Vec<String>,
     /// How asset bundles were encrypted, with the count of files for each method
     pub encryption: Vec<(String, usize)>,
-    resources: HashMap<String, Bytes>,
+    /// The bundles which the game loads from servers
+    pub remote: Remote,
+    /// The data of each file, and whether it is outside of archives such as an APK
+    resources: HashMap<String, (Bytes, bool)>,
     script_names: HashMap<AssetId, ScriptName>,
     script_types: Option<Box<dyn ScriptTypes>>,
 }
@@ -105,8 +111,8 @@ enum Found {
         path: String,
         data: Bytes,
     },
-    /// A list of bundles, which has their names
-    BundleList(Bytes),
+    /// The path of a list of bundles, which has their names, and the list
+    BundleList(String, Bytes),
     /// A file which may be encrypted
     Locked(Locked),
     Problem(String),
@@ -142,7 +148,8 @@ impl Game {
 
         check_size(files.iter().flat_map(|(_, parts)| parts))?;
         progress.start("Reading files", files.len());
-        let found: Vec<Found> = files
+        let is_loose = |file: usize| files[file].1.iter().all(|part| part.disk_path().is_some());
+        let found: Vec<(bool, Found)> = files
             .par_iter()
             .enumerate()
             .flat_map_iter(|(file, (path, parts))| {
@@ -159,7 +166,7 @@ impl Game {
                     }
                 }
                 progress.advance();
-                found
+                found.into_iter().map(move |item| (is_loose(file), item))
             })
             .collect();
         progress.check()?;
@@ -170,30 +177,32 @@ impl Game {
             code: GameCode::default(),
             problems: Vec::new(),
             encryption: Vec::new(),
+            remote: Remote::default(),
             resources: HashMap::new(),
             script_names: HashMap::new(),
             script_types: None,
         };
         let (mut locked, mut lists) = (Vec::new(), Vec::new());
-        for item in found {
+        for (is_loose, item) in found {
             match item {
                 Found::Locked(file) => locked.push(file),
-                Found::BundleList(list) => lists.push(list),
-                item => game.add(item),
+                Found::BundleList(path, list) => lists.push((path, list)),
+                item => game.add(item, is_loose),
             }
         }
         let known_version = game.newest_version().or(version);
         let opened = encrypted::open(&files, locked, &lists, &game.code, known_version, keys, progress)?;
-        let found: Vec<Found> = opened
+        let found: Vec<(bool, Found)> = opened
             .bundles
             .into_par_iter()
             .flat_map_iter(|(file, entries)| {
                 let mut found = Vec::new();
                 examine_entries(&files[file].0, ArchiveKind::FileSystem, entries, &mut found);
-                found
+                found.into_iter().map(move |item| (is_loose(file), item))
             })
             .collect();
-        found.into_iter().for_each(|item| game.add(item));
+        found.into_iter().for_each(|(is_loose, item)| game.add(item, is_loose));
+        game.remove_replaced_bundles();
         game.encryption = opened.methods;
         game.problems.extend(opened.problems);
         if game.files.is_empty() {
@@ -201,18 +210,22 @@ impl Game {
             return Err(Error::new(format!("there are no Unity files here{reason}")));
         }
         game.link(version.unwrap_or(UnityVersion::new(2022, 3, 0)));
+        game.remote = Remote::find(&mut game, &files, &lists);
         Ok(game)
     }
 
-    fn add(&mut self, found: Found) {
+    fn add(&mut self, found: Found, is_loose: bool) {
         match found {
             Found::Serialized { path, bundle, content } => {
                 let name = path.rsplit('/').next().unwrap_or(&path).to_owned();
                 let objects = content.objects.iter().enumerate().map(|(i, o)| (o.path_id, i as u32)).collect();
-                self.files.push(AssetFile { name, path, bundle, content: *content, objects, externals: Vec::new() });
+                self.files.push(AssetFile { name, path, bundle, content: *content, objects, externals: Vec::new(), is_loose });
             }
             Found::Resource { name, data } => {
-                self.resources.entry(name.to_lowercase()).or_insert(data);
+                let resource = self.resources.entry(name.to_lowercase()).or_insert_with(|| (data.clone(), is_loose));
+                if is_loose && !resource.1 {
+                    *resource = (data, true);
+                }
             }
             Found::Assembly { name, data } => self.code.assemblies.push((name, data)),
             Found::Metadata(data) => self.code.metadata = Some(data),
@@ -224,8 +237,16 @@ impl Game {
             }
             Found::Problem(problem) => self.problems.push(problem),
             // Only files outside of bundles can be these, and they are opened before.
-            Found::BundleList(_) | Found::Locked(_) => {}
+            Found::BundleList(..) | Found::Locked(_) => {}
         }
+    }
+
+    /// Removes the bundles of an APK for which there is another file outside of it. Games store newer versions of their
+    /// bundles there, or copies. Unity cannot load two bundles with the same content either.
+    fn remove_replaced_bundles(&mut self) {
+        let loose: HashSet<String> =
+            self.files.iter().filter(|file| file.is_loose && file.bundle.is_some()).map(|file| file.name.to_lowercase()).collect();
+        self.files.retain(|file| file.is_loose || file.bundle.is_none() || !loose.contains(&file.name.to_lowercase()));
     }
 
     /// The version of Unity according to the files, if one of them has it
@@ -404,7 +425,7 @@ impl Game {
     /// A part of a file with the data of textures, meshes, sounds or videos.
     pub fn resource(&self, path: &str, offset: u64, size: u64) -> Result<Bytes> {
         let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
-        let data = self.resources.get(&name).ok_or_else(|| Error::new(format!("the file {name} with the data is missing")))?;
+        let (data, _) = self.resources.get(&name).ok_or_else(|| Error::new(format!("the file {name} with the data is missing")))?;
         let end = offset.checked_add(size).filter(|&end| end <= data.len() as u64);
         match end {
             Some(end) => Ok(data.slice(offset as usize..end as usize)),
@@ -547,7 +568,7 @@ fn examine(path: &str, bundle: Option<&str>, data: Bytes, found: &mut Vec<Found>
     }
     let lower = name.to_lowercase();
     if data.starts_with(YOO_ASSET) && bundle.is_none() {
-        found.push(Found::BundleList(data));
+        found.push(Found::BundleList(path.to_owned(), data));
     } else if data.starts_with(&[0xAF, 0x1B, 0xB1, 0xFA]) {
         found.push(Found::Metadata(data));
     } else if lower == "libil2cpp.so" || lower == "gameassembly.dll" || lower == "gameassembly.dylib" || name == "UnityFramework" {

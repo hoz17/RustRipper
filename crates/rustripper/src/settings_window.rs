@@ -251,6 +251,14 @@ impl SettingsWindow {
                 response
             },
         );
+        rows.toggle(
+            ["Show bundles on the server", "Hiện bundle trên server"],
+            [
+                "After opening a game which loads asset bundles from its server. Nothing is downloaded until you choose it.",
+                "Sau khi mở game có tải asset bundle từ server. App chỉ tải khi bạn chọn.",
+            ],
+            &mut preferences.shows_remote,
+        );
     }
 }
 

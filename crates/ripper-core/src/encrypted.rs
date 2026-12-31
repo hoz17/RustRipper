@@ -112,7 +112,7 @@ fn common_end(ends: &[(usize, usize)]) -> usize {
 pub(crate) fn open(
     files: &[(String, Vec<GameFile>)],
     locked: Vec<Locked>,
-    lists: &[Bytes],
+    lists: &[(String, Bytes)],
     code: &GameCode,
     version: Option<UnityVersion>,
     keys: &Keys,
@@ -123,7 +123,7 @@ pub(crate) fn open(
         return Ok(opened);
     }
     let mut names = HashMap::new();
-    lists.iter().for_each(|list| yoo_asset_names(list, &mut names));
+    lists.iter().for_each(|(_, list)| yoo_asset_names(list, &mut names));
     // The Chinese version of Unity adds something to the version, which `UnityVersion` does not keep.
     let versions: Vec<String> = version.iter().flat_map(|v| [v.to_string(), format!("{v}c1")]).collect();
     let try_file = |file: usize, keys: &[Key], end: Option<usize>| -> Option<Unlocked> {

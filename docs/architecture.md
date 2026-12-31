@@ -38,7 +38,7 @@ flowchart LR
 1. **`ripper_io::files`** lists the files of a folder or archive. Files are mapped into the memory instead of being read.
 2. **`ripper_io::bundle`** unpacks asset bundles. For files which it cannot read, `ripper_core::encrypted` collects possible keys, and `ripper_io::cipher` tries them.
 3. **`ripper_io::serialized`** reads the list of objects of each serialized file. The objects themselves are read when they are needed.
-4. **`ripper_core::game`** connects the files, so that references between them can be followed.
+4. **`ripper_core::game`** connects the files, so that references between them can be followed. `ripper_core::remote` reads the lists of bundles which the game loads from a server.
 5. **`ripper_code::load`** reads the code: .NET assemblies, or `global-metadata.dat` with the native program.
 6. **`ripper_core::project`** decides which files the project has, with their paths and GUIDs. It does not create their content.
 7. **`Project::render`** creates the content of one file. The window calls it for the selected file, the export for all files on several threads.
@@ -70,7 +70,10 @@ The window uses [egui](https://github.com/emilk/egui), which draws everything ag
 - `export_window.rs` writes in another thread, which can be cancelled.
 - `search.rs` finds text in all files with several threads, and `search_panel.rs` shows the results. The texts are kept, because creating them takes nearly all of the time.
 - `settings_window.rs` changes the `Preferences`. `App::apply_preferences` notices changes, uses them and saves the file, so nothing else has to.
-- `update.rs` finds and installs new versions. It uses the functions of Windows for downloads, because the libraries for encrypted connections in Rust need a C compiler. The files are replaced by the thread of the window, so closing the window cannot stop this in the middle.
+- `download.rs` downloads files. It uses the functions of Windows, or `curl` on other systems, because the libraries for encrypted connections in Rust need a C compiler.
+- `remote_window.rs` shows the bundles on the server of a game and downloads them. `ripper_core::remote` does not use the network itself: it gets a function which downloads, so the tests need no server.
+- `device_window.rs` lists the games on Android devices, and `adb.rs` copies their APK files. It speaks the protocol of the server of `adb` instead of starting the program, because a copy with another version would stop the server which other programs use.
+- `update.rs` finds and installs new versions. The files are replaced by the thread of the window, so closing the window cannot stop this in the middle.
 
 The choices about opening and exporting are in `ripper_core::options`, because the command line has them too. A new choice needs an entry there, a line in `settings_window.rs`, a name in `preferences.rs` and an option in `cli.rs`.
 

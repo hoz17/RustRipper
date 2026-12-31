@@ -41,6 +41,8 @@ pub struct Opened {
     pub project: Project,
     /// Why the scripts of the game are missing
     pub code_error: Option<Error>,
+    /// Addresses in the code which may be the server with the asset bundles, if the lists of the game do not have it
+    pub servers: Vec<String>,
 }
 
 /// Opens a game together with its code.
@@ -52,6 +54,8 @@ pub fn open<P: AsRef<Path>>(paths: &[P], options: &OpenOptions, progress: &Progr
     }
     let source = GameSource::read(&game, progress);
     progress.check()?;
+    let needs_server = game.remote.lists.iter().any(|list| !list.variables().is_empty());
+    let servers = if needs_server { likely_servers(texts(&game.code, game.version)) } else { Vec::new() };
     let mut scripts: Option<Arc<dyn ScriptSources>> = None;
     let code_error = match source {
         Ok(mut source) => {
@@ -69,7 +73,7 @@ pub fn open<P: AsRef<Path>>(paths: &[P], options: &OpenOptions, progress: &Progr
         }
         Err(error) => Some(error),
     };
-    Ok(Opened { project: Project::new(Arc::new(game), scripts, options.folders, progress)?, code_error })
+    Ok(Opened { project: Project::new(Arc::new(game), scripts, options.folders, progress)?, code_error, servers })
 }
 
 /// All texts in the code of a game. The key for encrypted files is often one of them.
@@ -78,6 +82,44 @@ pub fn texts(code: &GameCode, version: UnityVersion) -> Vec<String> {
         return (0..metadata.literal_count()).filter_map(|number| metadata.literal(number)).collect();
     }
     code.assemblies.iter().filter_map(|(_, data)| Module::read(data.clone()).ok()).flat_map(|module| module.user_strings()).collect()
+}
+
+/// The addresses in texts which look like a server for files. The most likely ones come first.
+fn likely_servers(texts: Vec<String>) -> Vec<String> {
+    const WORDS: [&str; 16] = [
+        "cdn",
+        "bundle",
+        "asset",
+        "addressable",
+        "hotfix",
+        "hotupdate",
+        "patch",
+        "remote",
+        "resource",
+        "download",
+        "static",
+        "storage",
+        "cloudfront",
+        "aliyuncs",
+        "myqcloud",
+        "r2.dev",
+    ];
+    // These are in the code of Unity and of many libraries.
+    const OTHERS: [&str; 5] = ["unity3d.com", "unity.com", "github.com", "microsoft.com", "w3.org"];
+    let mut servers: Vec<(usize, String)> = Vec::new();
+    for text in texts {
+        let text = text.trim();
+        let lower = text.to_lowercase();
+        let Some(rest) = lower.strip_prefix("https://").or_else(|| lower.strip_prefix("http://")) else { continue };
+        let host = rest.split(['/', ':', '?']).next().unwrap_or(rest);
+        let count = WORDS.iter().filter(|word| lower.contains(*word)).count();
+        let is_wrong = !host.contains('.') || text.contains(char::is_whitespace) || OTHERS.iter().any(|other| host.ends_with(other));
+        if count > 0 && !is_wrong && !servers.iter().any(|(_, known)| known == text) {
+            servers.push((count, text.to_owned()));
+        }
+    }
+    servers.sort_by_key(|(count, _)| std::cmp::Reverse(*count));
+    servers.into_iter().take(20).map(|(_, server)| server).collect()
 }
 
 impl GameSource {
@@ -141,5 +183,24 @@ impl GameSource {
     pub fn connect(&self, game: &mut Game) {
         let version = game.version;
         game.set_script_types(Box::new(ScriptTypeFinder::new(self.code.clone(), version)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn servers_are_found_in_texts() {
+        let texts = [
+            "https://api.example.com/v1",
+            "https://cdn.example.com/bundles",
+            "http://localhost/cdn",
+            "See https://a.b/cdn",
+            "https://static.example.com",
+            "https://docs.unity3d.com/asset",
+        ];
+        let servers = likely_servers(texts.map(str::to_owned).into());
+        assert_eq!(servers, ["https://cdn.example.com/bundles", "https://static.example.com"]);
     }
 }

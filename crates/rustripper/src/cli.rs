@@ -1,11 +1,20 @@
 //! Exports games without a window.
 
+mod adb;
+// Only the window can cancel something.
+#[allow(dead_code)]
+mod download;
+
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use ripper_code::repair::{Check, export_checked};
 use ripper_core::options::{Choice, ExportOptions, OpenOptions};
+use ripper_core::remote::{self, Remote, SERVER, Values};
 use ripper_core::{Game, Progress};
+
+use crate::adb::{Package, Server, folder_name};
+use crate::download::{Transfer, Wanted, fetch_files, fetch_list};
 
 const HELP: &str = "Shows and exports the content of Unity games.
 
@@ -15,6 +24,17 @@ rustripper-cli show <game>... --file <path>
     Writes the content of a file.
 rustripper-cli export <game>... --output <folder> [--only <text>]
     Writes the files, or those whose paths contain a text, into a folder.
+rustripper-cli remote <game>... [--newest yes] [--server <address>] [--set <name>=<value>] [--list <address>]
+                       [--only <text>] [--output <folder>]
+    Lists the asset bundles which the game loads from a server and which are missing, with their addresses. With --output,
+    they are downloaded. Open the game together with that folder then: export <game> <folder> --output ...
+    --newest yes asks the server for a newer list. --server and --set replace {server} and other names in the addresses,
+    which are only known when the game runs. --list reads another list: a catalog of Addressables (.hash, .json, .bin), a list
+    of YooAsset (.version, .bytes), or a folder with asset bundles.
+rustripper-cli devices [--device <address>]
+    Lists the Android devices which adb knows, and the Unity games on them. An address such as 127.0.0.1:5555 is connected.
+rustripper-cli pull <package> [--device <name>] --output <folder>
+    Copies the APK files of a game from an Android device into a folder.
 
 A game is a folder, an APK, XAPK, OBB or IPA, an asset bundle or a file with assets.
 
@@ -38,8 +58,13 @@ Options for exporting:
     --editor <folder>                  The Unity editor, if Unity Hub does not know it
 The first of the choices is used if an option is missing, but there are no additional images and models then.";
 
-const OPTIONS: [&str; 17] = [
+const OPTIONS: [&str; 22] = [
     "output",
+    "newest",
+    "server",
+    "set",
+    "list",
+    "device",
     "only",
     "file",
     "help",
@@ -166,25 +191,139 @@ fn print_problems(game: &Game) {
     }
 }
 
+/// Lists the bundles which a game loads from a server, or downloads them.
+fn list_remote(arguments: &Arguments, mut remote: Remote) -> Result<(), String> {
+    let mut values: Values = remote.values.clone();
+    values.extend(arguments.option("server").map(|server| (SERVER.to_owned(), server.to_owned())));
+    for (_, setting) in arguments.options.iter().filter(|(name, _)| name == "set") {
+        let (name, value) = setting.split_once('=').ok_or("--set needs a name and a value, such as --set Game.Server=https://...")?;
+        values.insert(name.trim_matches(['{', '}']).to_owned(), value.to_owned());
+    }
+    if arguments.is_wanted("newest", false)? {
+        for list in &mut remote.lists {
+            match list.newest(&values, &|address| fetch_list(address)) {
+                Ok(newest) => *list = newest,
+                Err(error) => eprintln!("No newer list for {}: {error}", list.origin),
+            }
+        }
+    }
+    if let Some(address) = arguments.option("list") {
+        remote.lists.push(remote::download(address, &|address| fetch_list(address)).map_err(|e| e.to_string())?);
+    }
+    let only = arguments.option("only").unwrap_or_default().to_lowercase();
+    let folder = arguments.option("output").map(PathBuf::from);
+    let mut files = Vec::new();
+    for list in &remote.lists {
+        let missing: Vec<_> = remote.missing(list).filter(|bundle| bundle.name.to_lowercase().contains(&only)).collect();
+        eprintln!("{} {}: {} of {} bundles are missing", list.kind.name(), list.origin, missing.len(), list.bundles.len());
+        for bundle in missing {
+            let address = remote::fill(&bundle.address, &values).unwrap_or_else(|| bundle.address.clone());
+            if folder.is_none() {
+                println!("{}\t{address}", bundle.size.map(|size| size.to_string()).unwrap_or_default());
+            }
+            let wanted = folder.as_ref().and_then(|folder| Wanted::new(bundle, &values, folder));
+            if folder.is_some() && wanted.is_none() {
+                return Err(format!("the address {address} is not complete, see --server and --set"));
+            }
+            files.extend(wanted);
+        }
+    }
+    let Some(folder) = folder else { return Ok(()) };
+    let transfer = Transfer::default();
+    let failures = fetch_files(&files, &transfer);
+    failures.iter().for_each(|(name, reason)| eprintln!("{name}: {reason}"));
+    let count = transfer.files.into_inner();
+    println!("{count} of {} files downloaded to {}", files.len(), folder.display());
+    if count < files.len() { Err("some files are missing".to_owned()) } else { Ok(()) }
+}
+
+/// The serial numbers of the devices which should be used
+fn devices(arguments: &Arguments, server: Server) -> Result<Vec<String>, String> {
+    let wanted = arguments.option("device");
+    let known = server.devices()?;
+    for device in known.iter().filter(|device| !device.is_ready()) {
+        eprintln!("{} cannot be used: {}", device.serial, device.state);
+    }
+    if let Some(wanted) = wanted {
+        let is_known = known.iter().any(|device| device.is_ready() && device.serial == wanted);
+        return Ok(vec![if is_known { wanted.to_owned() } else { server.connect(wanted)? }]);
+    }
+    let serials: Vec<String> = known.into_iter().filter(|device| device.is_ready()).map(|device| device.serial).collect();
+    if serials.is_empty() { Err("no Android device is connected".to_owned()) } else { Ok(serials) }
+}
+
+fn list_devices(arguments: &Arguments) -> Result<(), String> {
+    let server = Server::new();
+    for serial in devices(arguments, server)? {
+        println!("{serial}");
+        server.packages(&serial, |package| {
+            if package.is_unity {
+                println!("    {} {}", package.name, package.version.map(|version| version.to_string()).unwrap_or_default());
+            }
+            true
+        })?;
+    }
+    Ok(())
+}
+
+fn pull(arguments: &Arguments) -> Result<(), String> {
+    let [name] = &arguments.games[..] else { return Err("pull needs the name of one package".to_owned()) };
+    let folder = PathBuf::from(arguments.option("output").ok_or("--output is missing")?);
+    let server = Server::new();
+    for serial in devices(arguments, server)? {
+        let mut found: Option<Package> = None;
+        server.packages(&serial, |package| {
+            if name.as_os_str() == package.name.as_str() {
+                found = Some(package);
+            }
+            found.is_none()
+        })?;
+        let Some(package) = found else { continue };
+        let files = server.apk_files(&serial, &package)?;
+        let folder = folder.join(folder_name(&package));
+        server.pull(&serial, &files, &folder, &Transfer::default())?;
+        println!("{} files copied to {}", files.len(), folder.display());
+        return Ok(());
+    }
+    Err(format!("{} is not installed", name.display()))
+}
+
 fn run(arguments: &Arguments) -> Result<(), String> {
     if arguments.command.is_empty() || arguments.command == "help" || arguments.option("help").is_some() {
         println!("{HELP}");
         return Ok(());
     }
-    if !["list", "show", "export"].contains(&arguments.command.as_str()) {
+    match arguments.command.as_str() {
+        "devices" => return list_devices(arguments),
+        "pull" => return pull(arguments),
+        _ => {}
+    }
+    if !["list", "show", "export", "remote"].contains(&arguments.command.as_str()) {
         return Err(format!("unknown command {}", arguments.command));
     }
     // Wrong options are reported before the game is read, which can take long.
     let (open_options, export_options) = (arguments.open_options()?, arguments.export_options()?);
     let progress = Progress::default();
-    let ripper_code::Opened { project, code_error } =
+    if arguments.command == "remote" {
+        // Only the lists are needed, but bundles which are here have to be known.
+        let game = Game::open(&arguments.games, open_options.version, &progress);
+        return list_remote(arguments, game.map_err(|e| e.to_string())?.remote);
+    }
+    let ripper_code::Opened { project, code_error, .. } =
         ripper_code::open(&arguments.games, &open_options, &progress).map_err(|e| e.to_string())?;
     print_problems(&project.game);
     if let Some(error) = code_error {
         eprintln!("The scripts cannot be read: {error}");
     }
     match arguments.command.as_str() {
-        "list" => project.files.iter().for_each(|file| println!("{}", file.path)),
+        "list" => {
+            project.files.iter().for_each(|file| println!("{}", file.path));
+            let remote = &project.game.remote;
+            let count: usize = remote.lists.iter().map(|list| remote.missing(list).count()).sum();
+            if count > 0 {
+                eprintln!("{count} asset bundles are only on the server of the game, see the command \"remote\"");
+            }
+        }
         "show" => {
             let path = arguments.option("file").ok_or("--file is missing")?;
             let index = project.files.iter().position(|f| f.path == path).ok_or("there is no such file")?;

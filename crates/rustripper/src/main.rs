@@ -1,12 +1,16 @@
 //! Opens the window. Paths of games can be given as arguments.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod adb;
 mod app;
+mod device_window;
+mod download;
 mod export_window;
 mod highlight;
 mod icons;
 mod language;
 mod preferences;
+mod remote_window;
 #[cfg(feature = "screenshots")]
 mod screenshots;
 mod search;

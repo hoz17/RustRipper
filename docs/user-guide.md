@@ -15,6 +15,31 @@ Drop the game on the window, choose it with **Open folder…** or **Open file…
 
 If the scripts of a game cannot be read, for example because its `global-metadata.dat` is encrypted, the assets can be used anyway. The window shows the reason.
 
+### Games on Android devices
+
+Click on **Get a game from an Android device…** on the first page, or on **Android…** at the top. The window lists the devices which `adb` knows and the Unity games on them. Choose a game and click on **Copy the APK and open it**.
+
+- A real device needs USB debugging. For an emulator or a device in the network, enter its address and click on **Connect**. An empty field means `127.0.0.1:5555`.
+- The program talks to the server of `adb` which is already running. If there is none, it starts the `adb` which it finds in `PATH`, in the Android SDK or in an editor of Unity.
+- Only APK files are copied, not the data of the game or OBB files. Nothing is changed on the device.
+- The files are stored in `Downloads/RustRipper/<package>-<version>`. The window can change this folder.
+
+### Bundles on the server
+
+Many games contain only a part of their assets and load the others from a server. When such a game is opened, the window **Bundles on the server** shows the bundles which are missing. Select some and click on **Download and open**. Then the game is opened again together with them. The button **Server…** at the top opens the window again.
+
+| The game uses | The list comes from | Address of the server |
+|---|---|---|
+| Addressables | The catalog in the game, `.bin` or `.json` | Usually in the catalog |
+| YooAsset | The `.bytes` file of the package | You enter it, because the list does not have it |
+| Asset bundles of Unity | The `AssetBundleManifest` | You enter it, because the list does not have it |
+
+- **Look for a newer list** asks the server whether there is a newer list than the one in the game.
+- If a part of the address is only calculated when the game runs, there is a field for it. The menu **In the code** suggests addresses which are in the code of the game.
+- **Another list** takes the address of a catalog, a list of YooAsset, or a folder with asset bundles. This helps if the game has no list.
+- The program does not search the server for files. It only downloads those which are in a list. Addresses which a game asks its own service for cannot be found.
+- If a bundle is in the APK and also in the downloaded folder, the downloaded one is used.
+
 ### Encrypted asset bundles
 
 Many games encrypt or hide their asset bundles, for example with YooAsset. These methods are recognized:
@@ -92,7 +117,7 @@ The gear at the top right or Ctrl+, opens the settings. Every change is used at 
 |---|---|
 | General | Language, light or dark, size of the interface, opening the last game at the start, number of processor cores, list of recent games |
 | Viewing files | Size of the letters in code, line numbers, playing sounds and videos when they are selected, repeating, volume, grid of 3D models |
-| Opening games | How much of the scripts is created, original packages or restored code, folders for assets of bundles, Unity version for files which do not contain it, key for encrypted files |
+| Opening games | How much of the scripts is created, original packages or restored code, folders for assets of bundles, Unity version for files which do not contain it, key for encrypted files, whether bundles on the server are shown |
 | Exporting | Formats of textures and sounds, `.meta` files, additional images of sprites and models of meshes, folder, kinds of files which are selected at first |
 | Updates | Whether the program looks for a new version when it opens, a button to look now, and one to install it |
 | About | Version, source code, folder with the saved settings |
@@ -109,7 +134,7 @@ The choices for **opening games** decide what the project contains, so they are 
 
 When the program opens, it asks GitHub once whether there is a new version. If there is one, a button appears at the top right. The new version is only downloaded after a click on **Update**. Then its SHA-256 hash is compared with the one on GitHub, and the files of the program are replaced. The program does not start again on its own, and nothing runs after the window is closed.
 
-Without **Check when the program opens**, the program does not use the network unless you click on **Check now**. It only sends its name, and nothing about the computer or your games.
+Without **Check when the program opens**, the program does not use the network unless you click on **Check now**, or look for lists and download files in the window **Bundles on the server**. It only sends its name, and nothing about the computer. The server of a game sees your IP address and which files you download.
 
 The settings are in `%APPDATA%\RustRipper\settings.json`. The command line does not use them, it has options instead.
 
@@ -160,7 +185,12 @@ Unity runs no script while one of them has an error. So after an export with all
 rustripper-cli list <game>...
 rustripper-cli show <game>... --file <path>
 rustripper-cli export <game>... --output <folder> [--only <text>]
+rustripper-cli remote <game>... [--newest yes] [--server <address>] [--set <name>=<value>] [--list <address>] [--output <folder>]
+rustripper-cli devices [--device <address>]
+rustripper-cli pull <package> [--device <name>] --output <folder>
 ```
+
+`remote` lists the bundles on the server, and downloads them if there is an `--output`. Open the game together with that folder then: `rustripper-cli export <game> <folder> --output …`. If an address has a part in braces, `--server` is the value of `{server}`, and `--set` gives the others.
 
 `--only` writes the files whose paths contain the text. The paths are those which `list` prints.
 

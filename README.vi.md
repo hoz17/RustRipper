@@ -59,6 +59,8 @@
 |---|---|
 | Mở được mà không cần giải nén | Thư mục game, APK, XAPK, OBB, IPA, asset bundle, file `.assets` |
 | Asset bundle bị mã hóa | 🟡 XOR, cộng trừ, AES và mã hóa của bản Unity Trung Quốc, nếu tìm được khóa hoặc bạn nhập khóa. Xem [bên dưới](#asset-bundle-bị-mã-hóa) |
+| Bundle trên server của game | ✅ Liệt kê và tải bundle của Addressables, YooAsset và AssetBundle của Unity, rồi mở cùng game. Nếu game chỉ nhận địa chỉ lúc chạy thì bạn phải nhập. Xem [bên dưới](#bundle-trên-server) |
+| Máy Android và máy ảo | ✅ Kéo APK của game đã cài qua `adb` rồi mở |
 | Windows x64 và x86, macOS Apple Silicon | ✅ Đã thử với game, kết quả giống nhau |
 | Windows ARM64 | 🟡 Build được, chưa thử trên máy thật |
 | Linux x64 | 🟡 Đã thử với một game trên Ubuntu 22.04 trong WSL, kết quả giống nhau. Chưa thử trên máy chỉ cài Linux |
@@ -108,6 +110,31 @@ Kéo game vào cửa sổ, hoặc dùng nút **Mở thư mục…** / **Mở fil
 | File asset | `.assets`, `level0`, `globalgamemanagers`… |
 
 Nếu không đọc được script, ví dụ vì `global-metadata.dat` bị mã hóa, bạn vẫn dùng được các asset. Cửa sổ sẽ hiện lý do.
+
+### Lấy game từ máy Android
+
+Bấm **Lấy game từ máy Android…** ở màn hình đầu, hoặc **Android…** ở thanh trên. App liệt kê các máy mà `adb` thấy và các game Unity đã cài trên đó. Chọn game rồi bấm **Kéo APK và mở**.
+
+- Máy thật cần bật gỡ lỗi USB. Với máy ảo hoặc máy trong mạng, nhập địa chỉ rồi bấm **Kết nối**. Nếu để trống, app dùng `127.0.0.1:5555`.
+- App nói chuyện với server `adb` đang chạy. Nếu chưa có, app tự khởi động `adb` tìm thấy trong `PATH`, Android SDK hoặc Unity Editor.
+- App chỉ chép file APK, không chép dữ liệu của game hay file OBB, và không thay đổi gì trên máy.
+- File được lưu trong `Downloads\RustRipper\<tên package>-<phiên bản>`. Có thể đổi thư mục này trong cửa sổ.
+
+### Bundle trên server
+
+Nhiều game chỉ có một phần asset trong APK, phần còn lại tải từ server lúc chạy. Khi mở game như vậy, app hiện cửa sổ **Bundle trên server** với các bundle còn thiếu. Chọn bundle rồi bấm **Tải và mở**: app tải về và tự mở lại game cùng các bundle đó. Nút **Server…** ở thanh trên mở lại cửa sổ này.
+
+| Game dùng | Danh sách lấy từ | Địa chỉ server |
+|---|---|---|
+| Addressables | Catalog `.bin` hoặc `.json` trong game | Thường có sẵn trong catalog |
+| YooAsset | File `.bytes` của package | Bạn nhập, vì danh sách không ghi |
+| AssetBundle của Unity | `AssetBundleManifest` | Bạn nhập, vì danh sách không ghi |
+
+- **Tìm danh sách mới hơn** hỏi server xem có danh sách mới hơn bản trong game không.
+- Nếu một phần địa chỉ chỉ được tính khi game chạy, cửa sổ hiện ô để nhập. Menu **Có trong code** gợi ý các địa chỉ tìm thấy trong code của game.
+- **Danh sách khác** nhận địa chỉ của catalog, danh sách YooAsset, hoặc thư mục asset bundle. Dùng khi game không có sẵn danh sách.
+- App không dò tìm file trên server, mà chỉ tải các file có trong danh sách. Địa chỉ mà game nhận từ API lúc chạy thì app không tự tìm được.
+- Nếu một bundle có cả trong APK và trong thư mục tải về, app dùng bản tải về.
 
 ### Asset bundle bị mã hóa
 
@@ -186,7 +213,7 @@ Bấm nút bánh răng ở góc trên bên phải, hoặc Ctrl+,. Mọi thay đ�
 |---|---|
 | Chung | Ngôn ngữ, sáng hoặc tối, cỡ giao diện, mở lại game gần nhất khi khởi động, số nhân CPU, danh sách game gần đây |
 | Xem file | Cỡ chữ của code, số dòng, tự phát âm thanh và video khi chọn, lặp lại, âm lượng, lưới của model 3D |
-| Mở game | Mức độ tạo script, thư mục cho asset của bundle, phiên bản Unity cho file không ghi phiên bản, khóa cho file mã hóa |
+| Mở game | Mức độ tạo script, thư mục cho asset của bundle, phiên bản Unity cho file không ghi phiên bản, khóa cho file mã hóa, có hiện bundle trên server hay không |
 | Xuất file | Định dạng texture và âm thanh, file `.meta`, xuất thêm sprite dạng PNG và mesh dạng OBJ, thư mục, các loại file được chọn sẵn |
 | Cập nhật | Bật tắt việc kiểm tra bản mới khi mở app, kiểm tra ngay, cài bản mới |
 | Giới thiệu | Phiên bản, mã nguồn, thư mục chứa file cài đặt |
@@ -203,7 +230,7 @@ Trang **Mở game** quyết định project gồm những gì, nên chỉ áp d�
 
 Khi bạn mở app, app hỏi GitHub một lần xem có bản mới không. Nếu có, góc trên bên phải hiện nút **Có bản mới**. Bản mới chỉ được tải khi bạn bấm **Cập nhật**, sau đó app đối chiếu mã SHA-256 rồi thay file chương trình. App không tự khởi động lại, và không có gì chạy sau khi bạn đóng cửa sổ.
 
-Tắt **Kiểm tra khi mở app** thì app không kết nối mạng, trừ khi bạn bấm **Kiểm tra ngay**. App chỉ gửi tên RustRipper, không gửi thông tin về máy hay game.
+Tắt **Kiểm tra khi mở app** thì app không kết nối mạng, trừ khi bạn bấm **Kiểm tra ngay**, hoặc tải hay tìm danh sách trong cửa sổ **Bundle trên server**. App chỉ gửi tên RustRipper, không gửi thông tin về máy. Server của game sẽ thấy địa chỉ IP của bạn và các file bạn tải.
 
 File cài đặt là `%APPDATA%\RustRipper\settings.json`. Dòng lệnh không dùng file này mà có các tùy chọn riêng.
 
@@ -243,7 +270,12 @@ Dùng bằng dòng lệnh:
 rustripper-cli list <game>
 rustripper-cli show <game> --file <đường dẫn trong project>
 rustripper-cli export <game> --output <thư mục> [--only <chữ có trong đường dẫn>]
+rustripper-cli remote <game> [--newest yes] [--server <địa chỉ>] [--output <thư mục>]
+rustripper-cli devices [--device <địa chỉ>]
+rustripper-cli pull <package> [--device <tên>] --output <thư mục>
 ```
+
+`remote` liệt kê các bundle trên server, và tải về nếu có `--output`. Sau đó mở game cùng thư mục đó: `rustripper-cli export <game> <thư mục> --output …`. Khi địa chỉ có phần trong ngoặc nhọn, dùng `--server` cho `{server}` và `--set <tên>=<giá trị>` cho phần khác. `--list <địa chỉ>` đọc một danh sách khác.
 
 | Tùy chọn | Giá trị, giá trị đầu là mặc định |
 |---|---|

@@ -32,6 +32,10 @@ pub struct Preferences {
     pub excluded: Vec<FileKind>,
     /// Whether the folder is shown after an export
     pub shows_exported: bool,
+    /// The folder for games from devices and for files from servers, or nothing for the usual one
+    pub download_folder: Option<PathBuf>,
+    /// Whether a game which loads bundles from a server shows them when it was opened
+    pub shows_remote: bool,
 }
 
 /// How files are shown
@@ -91,6 +95,8 @@ impl Default for Preferences {
             export_folder: None,
             excluded: Vec::new(),
             shows_exported: false,
+            download_folder: None,
+            shows_remote: true,
         }
     }
 }
@@ -139,6 +145,7 @@ impl Preferences {
             is_dark: value["dark"].as_bool(),
             recent: value["recent"].as_array().into_iter().flatten().map(paths).filter(|p| !p.is_empty()).collect(),
             export_folder: path(&value["export_folder"]),
+            download_folder: path(&value["download_folder"]),
             ..Self::default()
         };
         read_number(&mut result.zoom, &value["zoom"], ZOOMS);
@@ -146,6 +153,7 @@ impl Preferences {
         read(&mut result.checks_updates, value["check_updates"].as_bool());
         read(&mut result.threads, value["threads"].as_u64().map(|count| count.min(256) as usize));
         read(&mut result.shows_exported, value["show_exported"].as_bool());
+        read(&mut result.shows_remote, value["show_remote"].as_bool());
         let excluded = value["excluded"].as_array().into_iter().flatten().filter_map(Value::as_str);
         result.excluded = excluded.filter_map(|name| KINDS.iter().find(|(_, n)| *n == name)).map(|(kind, _)| *kind).collect();
 
@@ -214,6 +222,8 @@ impl Preferences {
             "export_folder": self.export_folder,
             "excluded": excluded,
             "show_exported": self.shows_exported,
+            "download_folder": self.download_folder,
+            "show_remote": self.shows_remote,
         })
     }
 
@@ -223,6 +233,14 @@ impl Preferences {
             let _ = file.parent().map(fs::create_dir_all);
             let _ = fs::write(file, format!("{:#}\n", self.to_json()));
         }
+    }
+
+    /// The folder for games from devices and for files from servers
+    pub fn downloads(&self) -> PathBuf {
+        self.download_folder.clone().unwrap_or_else(|| {
+            let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from).unwrap_or_default();
+            home.join("Downloads").join("RustRipper")
+        })
     }
 
     pub fn add_recent(&mut self, paths: Vec<PathBuf>) {
@@ -266,6 +284,8 @@ mod tests {
             export_folder: Some("out".into()),
             excluded: vec![FileKind::Audio, FileKind::Script],
             shows_exported: true,
+            download_folder: Some("downloads".into()),
+            shows_remote: false,
             open: OpenOptions {
                 scripts: ScriptDetail::Declarations,
                 folders: Folders::Types,

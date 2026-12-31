@@ -10,12 +10,14 @@ use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, channel};
 
 use eframe::egui;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+
+use crate::download::{self, Failure, Transfer};
 
 /// The page of the project, whose releases are the versions
 pub const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
@@ -118,13 +120,6 @@ pub struct Updater {
     transfer: Arc<Transfer>,
 }
 
-/// What the window and the thread which downloads know of each other
-#[derive(Default)]
-struct Transfer {
-    loaded: AtomicU64,
-    is_cancelled: AtomicBool,
-}
-
 impl Updater {
     /// Does nothing except removing the program which the last update has replaced.
     pub fn new() -> Self {
@@ -182,7 +177,7 @@ impl Updater {
 
     pub fn cancel(&mut self) {
         if let State::Loading(release) = &self.state {
-            self.transfer.is_cancelled.store(true, Ordering::Relaxed);
+            self.transfer.cancel();
             (self.state, self.receiver) = (State::Available(release.clone()), None);
         }
     }
@@ -335,113 +330,12 @@ pub fn remove_replaced(program: &Path) {
     }
 }
 
-/// Whether the address is encrypted, the computer, the port and the rest
-#[cfg(any(windows, test))]
-fn split_address(address: &str) -> Option<(bool, &str, u16, &str)> {
-    let (scheme, rest) = address.split_once("://")?;
-    let is_secure = match scheme {
-        "https" => true,
-        "http" => false,
-        _ => return None,
-    };
-    let (host, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
-    let (host, port) = match host.split_once(':') {
-        Some((host, port)) => (host, port.parse().ok()?),
-        None => (host, if is_secure { 443 } else { 80 }),
-    };
-    (!host.is_empty()).then_some((is_secure, host, port, if path.is_empty() { "/" } else { path }))
-}
-
-/// Downloads a file with `curl`, which comes with macOS and most kinds of Linux.
-#[cfg(not(windows))]
-fn fetch(address: &str, limit: u64, _: &Transfer) -> Result<Vec<u8>, String> {
-    let arguments = ["--fail", "--silent", "--location", "--proto", "=https", "--max-time", "30", "--user-agent", "RustRipper"];
-    let mut command = std::process::Command::new("curl");
-    let output = command.args(arguments).args(["--max-filesize", &limit.to_string(), address]).output();
-    match output {
-        Ok(output) if output.status.success() => Ok(output.stdout),
-        Ok(output) => Err(match output.status.code() {
-            Some(5..=7) => "There is no connection to the server.".to_owned(),
-            Some(28) => "The server does not answer.".to_owned(),
-            code => format!("The connection failed (error {}).", code.unwrap_or_default()),
-        }),
-        Err(_) => Err("The program \"curl\" is missing.".to_owned()),
-    }
-}
-
-/// Downloads a file with the functions of Windows, which know the certificates and the proxy of the computer.
-#[cfg(windows)]
+/// Downloads a file from GitHub.
 fn fetch(address: &str, limit: u64, transfer: &Transfer) -> Result<Vec<u8>, String> {
-    use std::ffi::c_void;
-    use std::ptr::{from_mut, null, null_mut};
-    use windows::Win32::Networking::WinHttp::*;
-    use windows::core::{Error, HSTRING, PCWSTR, w};
-
-    struct Handle(*mut c_void);
-
-    impl Handle {
-        fn new(handle: *mut c_void) -> Result<Self, String> {
-            if handle.is_null() { Err(describe(&Error::from_thread())) } else { Ok(Self(handle)) }
-        }
-    }
-
-    impl Drop for Handle {
-        fn drop(&mut self) {
-            // SAFETY: The handle was opened by `Handle::new` and is closed only here.
-            let _ = unsafe { WinHttpCloseHandle(self.0) };
-        }
-    }
-
-    /// Windows has no texts for the usual problems with a connection.
-    fn describe(error: &Error) -> String {
-        match error.code().0 & 0xFFFF {
-            12002 => "The server does not answer.".to_owned(),
-            12007 | 12029 | 12030 => "There is no connection to the server.".to_owned(),
-            12175 => "The connection is not secure.".to_owned(),
-            code => format!("The connection failed (error {code})."),
-        }
-    }
-
-    let (is_secure, host, port, path) = split_address(address).ok_or("The address is wrong.")?;
-    let (host, path) = (HSTRING::from(host), HSTRING::from(path));
-    let failed = |e: Error| describe(&e);
-    let mut result = Vec::new();
-    // SAFETY: The handles are valid until the end of the block, and they are closed in the opposite order. The texts end
-    // with a zero, and each buffer is as large as the function is told.
-    unsafe {
-        // Only the name of the program is sent.
-        let session = Handle::new(WinHttpOpen(w!("RustRipper"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0))?;
-        WinHttpSetTimeouts(session.0, 10_000, 10_000, 15_000, 30_000).map_err(failed)?;
-        let connection = Handle::new(WinHttpConnect(session.0, &host, port, 0))?;
-        let flags = if is_secure { WINHTTP_FLAG_SECURE } else { WINHTTP_OPEN_REQUEST_FLAGS(0) };
-        let request = Handle::new(WinHttpOpenRequest(connection.0, w!("GET"), &path, PCWSTR::null(), PCWSTR::null(), null(), flags))?;
-        WinHttpSendRequest(request.0, None, None, 0, 0, 0).map_err(failed)?;
-        WinHttpReceiveResponse(request.0, null_mut()).map_err(failed)?;
-        let (mut status, mut size) = (0u32, 4u32);
-        let kind = WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER;
-        WinHttpQueryHeaders(request.0, kind, PCWSTR::null(), Some(from_mut(&mut status).cast()), &mut size, null_mut()).map_err(failed)?;
-        match status {
-            200 => {}
-            403 | 429 => return Err("GitHub has answered too many questions from this network. Try again later.".to_owned()),
-            _ => return Err(format!("The server has answered with the error {status}.")),
-        }
-        let mut buffer = vec![0u8; 1 << 16];
-        loop {
-            if transfer.is_cancelled.load(Ordering::Relaxed) {
-                return Err("Cancelled".to_owned());
-            }
-            let mut count = 0;
-            WinHttpReadData(request.0, buffer.as_mut_ptr().cast(), buffer.len() as u32, &mut count).map_err(failed)?;
-            if count == 0 {
-                return Ok(result);
-            }
-            result.extend_from_slice(&buffer[..count as usize]);
-            transfer.loaded.store(result.len() as u64, Ordering::Relaxed);
-            if result.len() as u64 > limit {
-                return Err("The answer is too long.".to_owned());
-            }
-        }
-    }
+    download::fetch(address, limit, transfer).map_err(|failure| match failure {
+        Failure::Status(403 | 429) => "GitHub has answered too many questions from this network. Try again later.".to_owned(),
+        failure => failure.to_string(),
+    })
 }
 
 #[cfg(test)]
@@ -540,42 +434,6 @@ mod tests {
         assert_eq!(names(&folder), [PROGRAM, "docs", COMMAND_LINE, "rustripper-cli.exe.old"]);
         assert!(install(&program, &vec![("README.md".to_owned(), Vec::new())]).is_err());
         fs::remove_dir_all(folder).unwrap();
-    }
-
-    #[test]
-    fn addresses_are_split() {
-        assert_eq!(split_address("https://github.com/a/b?c"), Some((true, "github.com", 443, "/a/b?c")));
-        assert_eq!(split_address("http://127.0.0.1:81"), Some((false, "127.0.0.1", 81, "/")));
-        assert_eq!(split_address("file:///c"), None);
-        assert_eq!(split_address("https:///c"), None);
-    }
-
-    /// Answers one question on this computer.
-    #[cfg(windows)]
-    fn serve(answer: &'static [u8]) -> String {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = format!("http://{}/file", listener.local_addr().unwrap());
-        std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut question = [0; 2048];
-            let count = stream.read(&mut question).unwrap();
-            assert!(question[..count].starts_with(b"GET /file HTTP/1.1\r\n"));
-            stream.write_all(answer).unwrap();
-        });
-        address
-    }
-
-    #[test]
-    #[cfg(windows)]
-    fn files_are_downloaded() {
-        let transfer = Transfer::default();
-        let address = serve(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello");
-        assert_eq!(fetch(&address, 100, &transfer).unwrap(), b"hello");
-        assert_eq!(transfer.loaded.load(Ordering::Relaxed), 5);
-        let address = serve(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello");
-        assert!(fetch(&address, 4, &transfer).unwrap_err().contains("too long"));
-        let address = serve(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-        assert!(fetch(&address, 100, &transfer).unwrap_err().contains("404"));
     }
 
     /// Needs the internet: `cargo test -p rustripper -- --ignored`

@@ -17,6 +17,7 @@ pub mod outline;
 pub mod progress;
 pub mod project;
 mod references;
+pub mod remote;
 mod settings;
 pub mod shader;
 pub mod texture;

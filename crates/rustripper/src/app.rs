@@ -9,10 +9,12 @@ use ripper_core::Progress;
 use ripper_core::options::OpenOptions;
 use ripper_core::project::Project;
 
+use crate::device_window::{self, DeviceWindow};
 use crate::export_window::{ExportWindow, kind_name};
 use crate::icons::{self, Activity, Symbol};
 use crate::language::{Words, number};
 use crate::preferences::{KINDS, Preferences, ViewOptions};
+use crate::remote_window::{self, RemoteWindow, count_missing};
 use crate::search_panel::{SearchAction, SearchPanel};
 use crate::settings_window::{Outcome, Page, SettingsWindow};
 use crate::theme::{self, Palette};
@@ -30,6 +32,8 @@ pub struct App {
     error: Option<String>,
     export: Option<ExportWindow>,
     settings: Option<SettingsWindow>,
+    device: Option<DeviceWindow>,
+    remote: Option<RemoteWindow>,
     speaker: Speaker,
     updater: Updater,
 }
@@ -42,6 +46,10 @@ struct Opened {
     project: Arc<Project>,
     /// Why there are no scripts
     code_error: Option<String>,
+    /// Addresses in the code which may be the server of the game
+    servers: Vec<String>,
+    /// How many bundles are only on the server of the game
+    missing_bundles: usize,
     tree: Tree,
     view: Option<FileView>,
     history: Vec<usize>,
@@ -57,6 +65,8 @@ struct Loading {
     options: OpenOptions,
     progress: Progress,
     receiver: Receiver<Result<(ripper_code::Opened, Tree), String>>,
+    /// Whether the user has just downloaded the bundles of the game, so they are not shown again
+    has_downloads: bool,
 }
 
 impl App {
@@ -76,6 +86,8 @@ impl App {
             error: None,
             export: None,
             settings: None,
+            device: None,
+            remote: None,
             speaker: Speaker::default(),
             updater: Updater::new(),
         };
@@ -104,11 +116,11 @@ impl App {
             ctx.request_repaint();
         });
         self.error = None;
-        self.loading = Some(Loading { paths, options, progress, receiver });
+        self.loading = Some(Loading { paths, options, progress, receiver, has_downloads: false });
     }
 
-    /// Selects a file or folder. An empty path means the whole project. `export` and `settings` open those windows,
-    /// `exported` shows the end of an export, and
+    /// Selects a file or folder. An empty path means the whole project. `export`, `settings`, `android` and `remote` open those
+    /// windows, `exported` shows the end of an export, and
     /// `filter` shows only one kind of files. `update` shows a version which does not exist, `download` installs a real one,
     /// and `restart` starts it. `search:` with a text finds it, and `result` opens a row of the results.
     #[cfg(feature = "screenshots")]
@@ -122,6 +134,14 @@ impl App {
         }
         if matches!(path, "update" | "download" | "restart") {
             return true;
+        }
+        if path == "android" {
+            self.device = Some(DeviceWindow::new(ctx));
+            return true;
+        }
+        if path == "remote" {
+            self.show_remote();
+            return self.remote.is_some();
         }
         if path == "settings" {
             self.settings = Some(SettingsWindow::new(Page::ALL[tab.min(Page::ALL.len() - 1)], &self.preferences));
@@ -167,24 +187,31 @@ impl App {
 
     #[cfg(feature = "screenshots")]
     pub fn is_loading(&self) -> bool {
-        self.loading.is_some() || self.updater.is_waiting() || self.opened.as_ref().is_some_and(|opened| opened.search.is_running())
+        self.loading.is_some()
+            || self.updater.is_waiting()
+            || self.device.as_ref().is_some_and(DeviceWindow::is_waiting)
+            || self.remote.as_ref().is_some_and(RemoteWindow::is_waiting)
+            || self.opened.as_ref().is_some_and(|opened| opened.search.is_running())
     }
 
     fn receive(&mut self) {
         let Some(result) = self.loading.as_ref().and_then(|l| l.receiver.try_recv().ok()) else { return };
         let Some(loading) = self.loading.take() else { return };
         match result {
-            Ok((ripper_code::Opened { project, code_error }, tree)) => {
+            Ok((ripper_code::Opened { project, code_error, servers }, tree)) => {
                 let name = loading.paths.first().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 self.preferences.add_recent(loading.paths.clone());
                 let code_error = code_error.map(|e| e.to_string());
-                self.export = None;
+                let missing_bundles = count_missing(&project.game.remote);
+                (self.export, self.remote) = (None, None);
                 self.opened = Some(Opened {
                     name,
                     paths: loading.paths,
                     options: loading.options,
                     project: Arc::new(project),
                     code_error,
+                    servers,
+                    missing_bundles,
                     tree,
                     view: None,
                     history: vec![ROOT],
@@ -192,6 +219,9 @@ impl App {
                     activity: Activity::Files,
                     search: SearchPanel::default(),
                 });
+                if missing_bundles > 0 && self.preferences.shows_remote && !loading.has_downloads {
+                    self.show_remote();
+                }
             }
             Err(_) if loading.progress.is_cancelled() => {}
             Err(error) => self.error = Some(error),
@@ -223,6 +253,14 @@ impl App {
         }
     }
 
+    /// Shows which bundles are on the server of the game.
+    fn show_remote(&mut self) {
+        if let Some(opened) = &self.opened {
+            let remote = opened.project.game.remote.clone();
+            self.remote = Some(RemoteWindow::new(remote, opened.servers.clone(), &opened.name, opened.paths.clone(), &self.preferences));
+        }
+    }
+
     fn show_settings(&mut self, page: Page) {
         self.settings = Some(SettingsWindow::new(page, &self.preferences));
     }
@@ -237,6 +275,30 @@ impl App {
             }
             if wants_settings {
                 self.show_settings(Page::Exporting);
+            }
+        }
+        if let Some(window) = &mut self.remote {
+            match window.show(ctx, &mut self.preferences, palette) {
+                remote_window::Outcome::Stay => {}
+                remote_window::Outcome::Close => self.remote = None,
+                remote_window::Outcome::Open(folder) => {
+                    let paths = window.paths_with(folder);
+                    self.remote = None;
+                    self.open(ctx, paths);
+                    if let Some(loading) = &mut self.loading {
+                        loading.has_downloads = true;
+                    }
+                }
+            }
+        }
+        if let Some(window) = &mut self.device {
+            match window.show(ctx, &mut self.preferences, palette) {
+                device_window::Outcome::Stay => {}
+                device_window::Outcome::Close => self.device = None,
+                device_window::Outcome::Open(folder) => {
+                    self.device = None;
+                    self.open(ctx, vec![folder]);
+                }
             }
         }
         if let Some(window) = &mut self.settings {
@@ -293,6 +355,9 @@ impl App {
             if ui.button(words.pick("Open folder…", "Mở thư mục…")).on_hover_text("Ctrl+Shift+O").clicked() {
                 self.choose_folder(&ctx);
             }
+            if ui.button("Android…").on_hover_text(words.pick("Get a game from a device", "Lấy game từ máy Android")).clicked() {
+                self.device = Some(DeviceWindow::new(&ctx));
+            }
             if !self.preferences.recent.is_empty() {
                 ui.menu_button(words.pick("Recent", "Gần đây"), |ui| {
                     if let Some(paths) = self.show_recent(ui) {
@@ -305,6 +370,10 @@ impl App {
                 let button = egui::Button::new(RichText::new(words.pick("Export…", "Xuất…")).color(Color32::WHITE)).fill(palette.accent);
                 if ui.add(button).on_hover_text("Ctrl+E").clicked() {
                     self.start_export(ROOT);
+                }
+                let hint = words.pick("Download the bundles which the game loads from its server", "Tải các bundle mà game lấy từ server");
+                if ui.button("Server…").on_hover_text(hint).clicked() {
+                    self.show_remote();
                 }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -371,7 +440,12 @@ impl App {
                 "Thư mục game, APK, XAPK, OBB, IPA, asset bundle hoặc file .assets",
             );
             ui.painter().text(rect.center() + vec2(0.0, 44.0), Align2::CENTER_CENTER, hint, FontId::proportional(13.0), palette.muted);
-            ui.add_space(14.0);
+            ui.add_space(12.0);
+            let text = RichText::new(words.pick("Get a game from an Android device…", "Lấy game từ máy Android…")).size(14.0);
+            if ui.add(egui::Button::new(text).min_size(vec2(280.0, 32.0))).clicked() {
+                self.device = Some(DeviceWindow::new(&ctx));
+            }
+            ui.add_space(12.0);
             if let Some(error) = &self.error {
                 ui.colored_label(palette.error, error);
                 ui.add_space(8.0);
@@ -475,7 +549,7 @@ impl eframe::App for App {
         self.receive();
         self.updater.receive();
         self.apply_preferences(&ctx);
-        if self.settings.is_none() {
+        if self.settings.is_none() && self.device.is_none() && self.remote.is_none() {
             self.handle_shortcuts(&ctx);
         }
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
@@ -823,6 +897,10 @@ impl Opened {
                 let text = format!("{} {}", missing.len(), words.pick("missing files", "file bị thiếu"));
                 ui.label(RichText::new(text).size(12.0).color(palette.code.type_name))
                     .on_hover_text(missing.iter().take(30).copied().collect::<Vec<_>>().join("\n"));
+            }
+            if self.missing_bundles > 0 {
+                let text = format!("{} {}", number(self.missing_bundles), words.pick("bundles on the server", "bundle trên server"));
+                ui.label(RichText::new(text).size(12.0).color(palette.code.type_name));
             }
             if let Some(reason) = &self.code_error {
                 let text = words.pick("no scripts", "không có script");
