@@ -41,6 +41,8 @@ The pictures show *Trash Dash*, the [Endless Runner Sample Game](https://github.
 | Scripts, Mono | ✅ | ✅ | C# from the assemblies |
 | Scripts, IL2CPP on ARM64 | ✅ | ✅ | C# from the machine code. Parts which cannot be read become comments |
 | Scripts, IL2CPP on other processors | 🟡 | 🟡 | Only declarations |
+| Scripts which the game loads itself, for example with HybridCLR | ✅ | ✅ | C# from the assemblies in bundles or `StreamingAssets`, also if they are encrypted or have another structure. Calls which Obfuz hides are restored. See [the guide](docs/user-guide.md#code-which-the-game-loads-itself) |
+| Lua | ✅ | ✅ | Source code from the compiled files of Lua 5.1 to 5.4, also if they are protected in a simple way. LuaJIT does not work |
 | Scripts which compile in Unity | – | ✅ | An installed editor checks them after the export. Statements with errors become comments. Many errors stay if the names of a game are hidden |
 | Original packages | – | ✅ | URP, uGUI, Addressables, UniTask and about 170 others from Unity and OpenUPM are used instead of restored code. The version can differ a little |
 | Textures, sprites | ✅ | ✅ | PNG, TGA, BMP or JPEG |

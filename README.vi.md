@@ -41,6 +41,8 @@
 | Script game Mono | ✅ | ✅ | C# lấy từ assembly |
 | Script game IL2CPP ARM64 | ✅ | ✅ | C# lấy từ mã máy. Chỗ không đọc được thành comment |
 | Script game IL2CPP cho chip khác | 🟡 | 🟡 | Chỉ có khai báo |
+| Script mà game tự nạp, ví dụ bằng HybridCLR | ✅ | ✅ | C# lấy từ assembly trong bundle hoặc `StreamingAssets`, kể cả khi bị mã hóa hay đổi cấu trúc. Lời gọi bị Obfuz giấu được trả về như cũ. Xem [bên dưới](#code-mà-game-tự-nạp) |
+| Lua | ✅ | ✅ | Mã nguồn lấy từ file đã biên dịch của Lua 5.1 đến 5.4, kể cả khi bị bảo vệ kiểu đơn giản. Chưa hỗ trợ LuaJIT |
 | Script compile được trong Unity | – | ✅ | Unity trên máy kiểm tra sau khi xuất, câu lệnh lỗi thành comment. Game bị làm rối tên thì còn nhiều lỗi |
 | Package gốc | – | ✅ | Dùng bản gốc của URP, uGUI, Addressables, UniTask và khoảng 170 package khác từ Unity và OpenUPM thay cho code được rã. Phiên bản có thể lệch một chút |
 | Texture, sprite | ✅ | ✅ | PNG, TGA, BMP hoặc JPEG |
@@ -153,6 +155,16 @@ Thanh trạng thái cho biết đã giải mã bao nhiêu file, và bao nhiêu f
 
 App không mở được kiểu mã hóa khác, khóa được tính lúc chạy (ví dụ từ mật khẩu và salt) hay tải từ server, và file bị mã hóa mà không phải bundle, như `global-metadata.dat`.
 
+### Code mà game tự nạp
+
+Nhiều game để phần lớn code trong file riêng để cập nhật mà không cần qua cửa hàng. App tự tìm và đọc các file này:
+
+- **Assembly .NET**, ví dụ `Assembly-CSharp.dll.bytes` của HybridCLR, trong bundle hoặc trong `StreamingAssets`. File bị mã hóa được mở bằng các kiểu và khóa như với bundle. Nếu file bị đổi cấu trúc để công cụ khác không đọc được, app tự tìm ra thứ tự đúng. Code của các assembly này nằm trong project như script khác, và prefab dùng được chúng.
+- **Lời gọi bị Obfuz giấu** sau method trung gian được thay bằng lời gọi thật. Tên đã bị đổi thì không lấy lại được.
+- **File Lua đã biên dịch** thành mã nguồn, giữ nguyên tên và vị trí. Nếu file không còn tên biến, app tự đặt tên. Chọn dạng khác trong **Cài đặt** hoặc bằng `--lua`: `bytecode` là file đã biên dịch và gỡ bảo vệ, `original` là đúng dữ liệu của game.
+
+Hàm Lua không đọc được sẽ thành comment kèm lý do, và app liệt kê các file như vậy sau khi xuất. App không đọc được LuaJIT.
+
 ## Xem file
 
 Bên trái là cây thư mục của project Unity, giống trang duyệt file của git. Bên phải là nội dung file đang chọn.
@@ -213,7 +225,7 @@ Bấm nút bánh răng ở góc trên bên phải, hoặc Ctrl+,. Mọi thay đ�
 | Chung | Ngôn ngữ, sáng hoặc tối, cỡ giao diện, mở lại game gần nhất khi khởi động, số nhân CPU, danh sách game gần đây |
 | Xem file | Cỡ chữ của code, số dòng, tự phát âm thanh và video khi chọn, lặp lại, âm lượng, lưới của model 3D |
 | Mở game | Mức độ tạo script, thư mục cho asset của bundle, phiên bản Unity cho file không ghi phiên bản, khóa cho file mã hóa, có hiện bundle trên server hay không |
-| Xuất file | Định dạng texture và âm thanh, file `.meta`, xuất thêm sprite dạng PNG và mesh dạng OBJ, thư mục, các loại file được chọn sẵn |
+| Xuất file | Định dạng texture, âm thanh và file Lua, file `.meta`, xuất thêm sprite dạng PNG và mesh dạng OBJ, thư mục, các loại file được chọn sẵn |
 | Cập nhật | Bật tắt việc kiểm tra bản mới khi mở app, kiểm tra ngay, cài bản mới |
 | Giới thiệu | Phiên bản, mã nguồn, thư mục chứa file cài đặt |
 
@@ -245,6 +257,7 @@ Thư mục xuất ra có cấu trúc của project Unity: `Assets`, `Packages`, 
 | Sprite | `.asset`, trỏ tới texture |
 | Âm thanh | OGG, WAV hoặc MP3, tùy cách game lưu, hoặc luôn là WAV nếu chọn trong cài đặt. Âm thanh nhiều hơn hai kênh luôn là WAV |
 | Video, font, văn bản | Dữ liệu gốc |
+| File Lua đã biên dịch | Mã nguồn, hoặc file đã biên dịch nếu chọn trong cài đặt |
 | Mesh, material, prefab, scene, asset khác | Định dạng văn bản của Unity |
 | Script | C#, mỗi assembly có một file `.asmdef` |
 | Shader | HLSL được decompile từ chương trình Vulkan, OpenGL (game Android), Direct3D 11 (đa số game Windows) hoặc Metal (game iOS). Mục *Biến thể shader* trong cài đặt chọn số biến thể cho mỗi pass |
@@ -281,7 +294,8 @@ rustripper-cli pull <package> [--device <tên>] --output <thư mục>
 | `--scripts` | `full`, `declarations`, `none` |
 | `--folders` | `original`, `types` |
 | `--unity` | Phiên bản cho file không ghi phiên bản, ví dụ `2022.3.0f1` |
-| `--key` | Khóa cho asset bundle bị mã hóa, dạng chữ, số hex hoặc Base64 |
+| `--key` | Khóa cho asset bundle và assembly bị mã hóa, dạng chữ, số hex hoặc Base64 |
+| `--lua` | `source`, `bytecode`, `original` |
 | `--images` | `png`, `tga`, `bmp`, `jpg` |
 | `--sounds` | `original`, `wav` |
 | `--meta` | `yes`, `no` |

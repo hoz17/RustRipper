@@ -7,6 +7,7 @@ Each crate only knows those above it.
 | Crate | Task |
 |---|---|
 | `ripper-io` | Reads files: folders and archives, asset bundles, serialized files, and the values of objects |
+| `ripper-lua` | Turns compiled Lua files into source code |
 | `ripper-core` | Knows what assets are: converts images, sounds, meshes and so on, and arranges everything as a Unity project |
 | `ripper-code` | Reads the code of a game and turns it into C# |
 | `ripper-shader` | Turns compiled shaders into ShaderLab and HLSL |
@@ -39,7 +40,7 @@ flowchart LR
 2. **`ripper_io::bundle`** unpacks asset bundles. For files which it cannot read, `ripper_core::encrypted` collects possible keys, and `ripper_io::cipher` tries them.
 3. **`ripper_io::serialized`** reads the list of objects of each serialized file. The objects themselves are read when they are needed.
 4. **`ripper_core::game`** connects the files, so that references between them can be followed. `ripper_core::remote` reads the lists of bundles which the game loads from a server.
-5. **`ripper_code::load`** reads the code: .NET assemblies, or `global-metadata.dat` with the native program.
+5. **`ripper_code::load`** reads the code: .NET assemblies, or `global-metadata.dat` with the native program. `loaded` finds assemblies which the game loads itself, and `shuffled` reads those with another structure. Their types come after the ones of the program in the same `Code`.
 6. **`ripper_core::project`** decides which files the project has, with their paths and GUIDs. It does not create their content.
 7. **`Project::render`** creates the content of one file. The window calls it for the selected file, the export for all files on several threads.
 
@@ -48,6 +49,10 @@ flowchart LR
 **Values have no fixed classes.** There are hundreds of classes, and their fields change with the version of Unity. An asset is read with its *type tree* into a `Value`, whose fields are asked for by name: `value.int("m_Width")`. Missing fields give zero or nothing. The type tree comes from the file or from `type_tree.tpk`, which has the fields of all classes in all versions.
 
 **Encryption is recognized by its result, not by the game.** There is no list of games. The start of a bundle is known, so what became of it shows the key or whether a possible key is right. A bundle is only accepted if its compressed blocks and its serialized files can be read, so files which are something else do no harm. The code of the game is only searched for keys if bundles are left. `ripper_code::load::texts` does this, because `ripper-core` does not know the code.
+
+**Columns are found by their values.** Some games change the order of the columns in the tables of their assemblies. `ripper_code::shuffled` rates how well the values fit to each column of the standard: places of texts, flags, rising numbers of rows. The place of a column only depends on which columns are in front of it, so the best order for each set of columns is enough. All assemblies of a game are rated together.
+
+**Hidden calls are restored without a key.** Obfuz calls a method with a number, which is encrypted. But how the numbers are used shows them: a method for one call is only used with the number 0. `ripper_code::proxies` has the details.
 
 **Files are created late.** Opening a game only reads the lists of objects. This keeps the start short, and the window and the export cannot give different results.
 

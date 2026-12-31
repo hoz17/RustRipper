@@ -15,6 +15,9 @@ State of 2026-12-31, after version 0.1.3. Change this file together with the cod
 | Scripts of Mono games | Works |
 | Scripts of IL2CPP games for ARM64 | Mostly readable. The code can differ from the original |
 | Scripts of IL2CPP games for other processors | Only declarations |
+| Assemblies which the game loads itself | Works, also with usual encryption or another structure. See [below](#code-which-games-load-themselves) |
+| Calls hidden by Obfuz | Restored, if they go over dispatch methods |
+| Compiled Lua files, 5.1 to 5.4 | Works for nearly all functions. See [below](#lua) |
 | Compiling all scripts of a project | Without errors, if a Unity editor is installed and the names of the game are not hidden. See [below](#compile-errors) |
 | Shaders with programs for Vulkan, OpenGL, Direct3D 11 or Metal | Readable HLSL. Each pass has one variant for each keyword, or all of them. All of them compile in the editor of Unity 6 |
 | Shaders of iOS games which were compiled by the tools of Apple | Only a skeleton with the properties. This has not been seen in a game yet |
@@ -90,6 +93,35 @@ For the other methods, there was no game to try. Instead, the bundles of this ga
 
 If only the first part of the files is encrypted, the place where this ends is found by trying. In files which can hardly be compressed, a wrong place is not noticed, so the place which fits most files of the game is used for all of them. A single bundle without others can therefore have some wrong bytes in an image or a sound.
 
+### Code which games load themselves
+
+One published game was tried, Unity 6000.3 with HybridCLR, Obfuz and Lua. Its program is for 32-bit ARM, so only the code in its files can be read completely. The assemblies there have another structure: the columns of their tables are in an order which is different for each game. The order is found from the values, for 13 assemblies in less than 0.1 seconds.
+
+| | |
+|---|---:|
+| Types in `Assembly-CSharp` | 2 110 |
+| Methods with code, all of which are read | 18 049 |
+| Calls over dispatch methods of Obfuz, all of which are restored | 77 439 |
+| Compile errors of the whole project before the repair | 7 |
+| Statements which become comments | 5 |
+
+Before the calls were restored, there were 6 568 errors. All references of prefabs, scenes and assets to scripts lead to a script. The project was compiled with the compiler of Unity, but not opened in the editor.
+
+Other ways of encryption were only tried with a small assembly of our own: XOR, AES, and data in front. 200 other orders of the columns were tried with it too. In a small assembly alone, tables with a single row can fit to more than one order.
+
+### Lua
+
+The compiled files of the same game were turned into source code and compiled again with the original `luac`. Its files are for Lua 5.4, have the names of variables, and 8 bytes of each one are changed.
+
+| | Functions | Not readable | The others: same instructions after compiling |
+|---|---:|---:|---:|
+| 5.4, with names | 65 769 | 5 | 99.9 % |
+| 5.4, names removed, every third file | 22 178 | 4 | 99.0 % |
+| 5.3, names removed, every third file | 22 178 | 4 | 98.5 % |
+| 5.1, names removed, every third file | 21 990 | 17 | 98.6 % |
+
+Different instructions do not mean different behavior, for example when a value goes over another register. The official test suites have much stranger code: between 95 and 99 % of their functions give the same instructions, and one function is not readable in 5.1, 5.2 and 5.3 each. Without names it is 90 to 96 %. A file does not always compile if it has a `goto` which jumps over the start of a variable.
+
 ### Sounds
 
 The sounds of 21 published games, 2 204 in total, were compared with what the library of FMOD decodes, and also 182 sounds which were built with Unity 6000.3 for this: PCM, ADPCM, MP3 and Vorbis with up to eight channels and rates from 8 to 96 kHz. The WAV files have the same length and the same samples, with a difference of at most 2 of 65 536 steps. The exceptions are MP3 sounds, because the decoders for them differ a little, and MP3 sounds with three or five channels, which FMOD itself does not decode correctly.
@@ -112,6 +144,12 @@ The editor of Unity 6 loaded all 37 clips and 13 controllers of Trash Dash. For 
 Two things are not the same: curves for a position, a rotation or a scale always have all of their parts, also if the original only changes one of them. And clips of the old kind (legacy) lose the setting *Loop Time*, which Unity does not use for them.
 
 ## Known problems
+
+**Code which games load themselves**
+
+- Obfuz can also hide calls with delegates and encrypt constants. Both stay as they are.
+- If the program of a game is not for ARM64, its other assemblies have no code, even if the game has a copy of them in its files.
+- Lua files next to the bundles, in `StreamingAssets`, are not exported.
 
 **Scripts of IL2CPP games**
 

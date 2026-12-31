@@ -86,6 +86,12 @@ Compilers copy short methods into their callers. The result would use private fi
 
 `library` does the same for `List<T>.Add` and `List<T>.Clear`, whose code is changed too much for a comparison.
 
+## Lua
+
+`ripper-lua` has its own decompiler, because the code of Lua is much simpler. `unlock` removes a protection, `chunk` reads the functions of a file, and `op` brings the instructions of all versions into one form. `decompile` then creates the statements directly from the instructions, without a graph: the compiler of Lua writes loops and conditions always in the same way.
+
+Without the names of variables it is not clear whether a register is a variable. `decompile` starts without variables, and adds one when a value is used in a way which an expression cannot be. Then it reads the block again from the place where the variable starts.
+
 ## What can go wrong
 
 - **An instruction with a wrong meaning gives wrong code without a gap.** Once, large constants were wrong because one instruction shifted them twice. Compare numbers and texts with a reference after changes in `decoder` or `execute`.

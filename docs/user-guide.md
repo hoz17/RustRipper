@@ -58,6 +58,16 @@ The status bar tells how many files were decrypted and how many cannot be read. 
 
 Not supported are other methods, keys which the game calculates in another way (for example from a password and a salt) or loads from a server, and encrypted files which are not bundles, such as `global-metadata.dat`.
 
+### Code which the game loads itself
+
+Many games have most of their code in files of their own, so that they can update it without the store. These files are found and read:
+
+- **.NET assemblies**, for example `Assembly-CSharp.dll.bytes` of HybridCLR, in bundles or in `StreamingAssets`. Encrypted ones are opened with the same methods and keys as bundles. If a file has another structure so that tools cannot read it, the right order is found automatically. The code is in the project like all other scripts, and prefabs can use it.
+- **Calls which Obfuz hides** behind other methods are replaced by the real ones. Names which were changed cannot be restored.
+- **Compiled Lua files** become source code with the same name and place. If a file does not have the names of variables any more, they are made up. The settings or `--lua` can choose something else: `bytecode` is the compiled file without its protection, and `original` is exactly what the game has.
+
+Lua functions which cannot be read become comments with the reason, and the files with such functions are listed after an export. LuaJIT is not supported.
+
 ## The window
 
 The left side shows the files of the Unity project that can be made from the game, as a tree. Folders which only contain one folder share a line, as on websites for git. The right side shows the selected file. Its content is only created when it is selected.
@@ -118,7 +128,7 @@ The gear at the top right or Ctrl+, opens the settings. Every change is used at 
 | General | Language, light or dark, size of the interface, opening the last game at the start, number of processor cores, list of recent games |
 | Viewing files | Size of the letters in code, line numbers, playing sounds and videos when they are selected, repeating, volume, grid of 3D models |
 | Opening games | How much of the scripts is created, original packages or restored code, folders for assets of bundles, Unity version for files which do not contain it, key for encrypted files, whether bundles on the server are shown |
-| Exporting | Formats of textures and sounds, `.meta` files, additional images of sprites and models of meshes, folder, kinds of files which are selected at first |
+| Exporting | Formats of textures, sounds and Lua files, `.meta` files, additional images of sprites and models of meshes, folder, kinds of files which are selected at first |
 | Updates | Whether the program looks for a new version when it opens, a button to look now, and one to install it |
 | About | Version, source code, folder with the saved settings |
 
@@ -150,6 +160,7 @@ The folder gets the structure of a Unity project: `Assets`, `Packages` and `Proj
 | Sprites | `.asset`, which refers to the texture |
 | Sounds | OGG, WAV or MP3, depending on how the game stores them, or always WAV if this is chosen. Sounds with more than two channels are always WAV |
 | Videos, fonts, texts | The original data |
+| Compiled Lua files | Source code, or the compiled file if the settings say so |
 | Meshes, materials, prefabs, scenes, other assets | The text format of Unity |
 | Scripts | C# with an `.asmdef` file for each assembly |
 | Shaders | Decompiled HLSL from the programs for Vulkan, OpenGL, Direct3D 11 or Metal. The setting *Shader variants* (`--shaders`) decides whether each pass gets one variant for each keyword, only the simplest one, or all of them |
@@ -199,7 +210,8 @@ rustripper-cli pull <package> [--device <name>] --output <folder>
 | `--scripts` | `full`, `declarations`, `none` |
 | `--folders` | `original`, `types` |
 | `--unity` | The version for files which do not contain it, such as `2022.3.0f1` |
-| `--key` | The key for encrypted asset bundles, as text, hexadecimal digits or Base64 |
+| `--key` | The key for encrypted asset bundles and assemblies, as text, hexadecimal digits or Base64 |
+| `--lua` | `source`, `bytecode`, `original` |
 | `--packages` | `original`, `installed`, `game` |
 | `--images` | `png`, `tga`, `bmp`, `jpg` |
 | `--sounds` | `original`, `wav` |
@@ -225,7 +237,8 @@ Scripts of Mono games come from .NET code and are close to the original. Scripts
 | Problem | Reason |
 |---|---|
 | Windows warns at the first start | The program is not signed. |
-| "the metadata is encrypted or damaged" | The game protects its code. Only the assets can be read. |
+| "the metadata is encrypted or damaged" | The game protects its code. Only the assets can be read, and the code which the game loads itself. |
+| "this may be an assembly, but it is encrypted in an unknown way" | The game loads this code itself, but the key was not found, or the method is not known. |
 | "the game has no code which can be read" | The program or `global-metadata.dat` is missing. Split games have them in different APK files: open all of them. |
 | "files seem to be asset bundles, but are encrypted in an unknown way" | The key was not found, or the method is not known. See [Encrypted asset bundles](#encrypted-asset-bundles). |
 | Objects look wrong in Unity | Not all shaders can be decompiled, see [status.md](status.md). |

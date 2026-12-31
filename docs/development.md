@@ -65,6 +65,9 @@ The examples are tools for looking at a game: `cargo run --release -p <crate> --
 | `ripper-code` | `decompile <game> <Namespace.Type>…` | The C# code of types |
 | `ripper-code` | `packages <game> [<editor>]` | Which packages a project would use instead of restored code, and why not others |
 | `ripper-code` | `types`, `scripts`, `script_fields` | The types of a game and the stored fields of its scripts |
+| `ripper-code` | `loaded <game>` | The assemblies which a game loads itself |
+| `ripper-lua` | `decompile <folder> <folder for source code>` | Turns compiled Lua files into source code |
+| `ripper-lua` | `compare <folder> <folder>` | Which functions of compiled Lua files are different |
 | `ripper-code` | `arm64 <game> [<address>/<count>]…` | What was found out about a native program, and its instructions at an address |
 
 Types in other types are written as `Outer/Inner`.
@@ -91,6 +94,8 @@ The count of methods without gaps says nothing about whether the code is right. 
 2. **Compile.** Export the scripts with `--check no` and compile them with Roslyn against the assemblies of Unity, each `.asmdef` on its own. New kinds of errors show new mistakes. `rustripper-cli export` prints how many errors the check found. Before a release, also open an exported project with `Unity.exe -batchmode -nographics -quit -projectPath <folder> -logFile <file>`: only this finds mistakes in `.asmdef` files and in the list of packages.
 3. **Compare.** Compare the numbers and texts in the scripts with those of another tool, or with the original source code if you have it. This finds wrong constants, which neither of the other checks does.
 4. **Read.** Look at some methods whose original you know, above all at conditions and loops.
+
+Lua can be checked better, because its compiler is small: compile files with `luac`, turn them into source code with the example `decompile`, compile this with the same `luac`, and compare the results with `compare`. Do this with the test suites from the website of Lua, with all four versions, and again with `luac -s`, which removes the names of variables. `crates/ripper-lua/tests/data` has a small file for each version.
 
 ## Style
 
