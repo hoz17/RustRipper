@@ -60,7 +60,7 @@ pub struct RemoteList {
     /// The path or the address of the list
     pub origin: String,
     /// Where a newer list can be. These are tried in this order.
-    newer: Vec<String>,
+    pub newer: Vec<String>,
     pub bundles: Vec<RemoteBundle>,
 }
 
@@ -152,15 +152,17 @@ impl Remote {
 impl RemoteList {
     /// The names of the variables in the addresses
     pub fn variables(&self) -> Vec<String> {
-        let mut result = Vec::new();
-        for address in self.newer.iter().chain(self.bundles.iter().map(|bundle| &bundle.address)) {
-            for name in address.split('{').skip(1).filter_map(|part| part.split_once('}')).map(|(name, _)| name) {
-                if !result.iter().any(|known| known == name) {
-                    result.push(name.to_owned());
-                }
-            }
+        variables(self.newer.iter().chain(self.bundles.iter().map(|bundle| &bundle.address)))
+    }
+
+    /// The variables without which no newer list can be looked for
+    pub fn needed_for_newer(&self, values: &Values) -> Vec<String> {
+        if self.newer.iter().any(|address| fill(address, values).is_some()) {
+            return Vec::new();
         }
-        result
+        let mut names = variables(self.newer.iter());
+        names.retain(|name| values.get(name).is_none_or(|value| value.trim().is_empty()));
+        names
     }
 
     pub fn can_be_newer(&self) -> bool {
@@ -184,15 +186,37 @@ impl RemoteList {
     }
 }
 
-/// Puts the values into an address. There is no result if a value is missing or if the address is not one of a server.
+fn variables<'a>(addresses: impl Iterator<Item = &'a String>) -> Vec<String> {
+    let mut result = Vec::new();
+    for address in addresses {
+        for name in address.split('{').skip(1).filter_map(|part| part.split_once('}')).map(|(name, _)| name) {
+            if !result.iter().any(|known| known == name) {
+                result.push(name.to_owned());
+            }
+        }
+    }
+    result
+}
+
+/// Puts the values into an address. There is no result if a value is missing or empty, or if the address is not one of a
+/// server.
 pub fn fill(address: &str, values: &Values) -> Option<String> {
     let mut parts = address.split('{');
     let mut result = parts.next()?.to_owned();
     for part in parts {
         let (name, rest) = part.split_once('}')?;
-        let value = values.get(name)?.trim();
-        // The address of a folder can end with a slash or not.
-        result += if rest.starts_with('/') { value.trim_end_matches('/') } else { value };
+        let mut value = values.get(name)?.trim();
+        // The name or the address of a folder can have slashes at its ends or not.
+        if rest.starts_with('/') {
+            value = value.trim_end_matches('/');
+        }
+        if result.ends_with('/') {
+            value = value.trim_start_matches('/');
+        }
+        if value.is_empty() {
+            return None;
+        }
+        result += value;
         result += rest;
     }
     is_address(&result).then_some(result)
@@ -780,6 +804,21 @@ mod tests {
         assert_eq!(fill("https://a.b/{Other}/d", &server), None);
         assert_eq!(fill("{server}/d", &values(SERVER, "file:///c")), None);
         assert_eq!(fill("{server}/d", &values(SERVER, "")), None);
+        for (value, result) in [("prod", Some("https://a.b/prod/d")), ("/prod/ ", Some("https://a.b/prod/d")), (" ", None), ("/", None)] {
+            assert_eq!(fill("https://a.b/{Channel}/d", &values("Channel", value)).as_deref(), result);
+        }
+    }
+
+    #[test]
+    fn newer_lists_need_values() {
+        let address = "https://a.b/{UnityEngine.Application.version}/{Channel}/catalog_1.hash";
+        let list = read_catalog(&catalog(&["{Other}/a.bundle"]), "catalog.json", Some(address)).unwrap();
+        let mut values = values("UnityEngine.Application.version", "2");
+        assert_eq!(list.needed_for_newer(&values), ["Channel"]);
+        values.insert("Channel".into(), " ".into());
+        assert_eq!(list.needed_for_newer(&values), ["Channel"]);
+        values.insert("Channel".into(), "prod".into());
+        assert!(list.needed_for_newer(&values).is_empty());
     }
 
     #[test]

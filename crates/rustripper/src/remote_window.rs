@@ -365,6 +365,15 @@ impl RemoteWindow {
         }
         if let Some(index) = chosen {
             let (list, values) = (self.remote.lists[index].clone(), self.values.clone());
+            // The server would only answer that there is no such file.
+            if let Some(name) = list.needed_for_newer(&values).first() {
+                let name = if name == SERVER { words.pick("Address of the server", "Địa chỉ server") } else { name.as_str() };
+                self.news = Some(Err(match words {
+                    Words::Vietnamese => format!("Hãy nhập “{name}” ở trên trước."),
+                    _ => format!("Enter “{name}” above first."),
+                }));
+                return;
+            }
             self.look(ui.ctx(), Some(index), move || list.newest(&values, &|address| fetch_list(address)));
         }
     }
@@ -381,7 +390,8 @@ impl RemoteWindow {
             let is_server = name == SERVER;
             ui.horizontal(|ui| {
                 let label = ui.label(if is_server { words.pick("Address of the server", "Địa chỉ server") } else { name.as_str() });
-                let hint = if is_server { "https://cdn.example.com/bundles/Android" } else { "" };
+                let hint =
+                    if is_server { "https://cdn.example.com/bundles/Android" } else { words.pick("for example prod", "ví dụ prod") };
                 let value = self.values.entry(name.clone()).or_default();
                 ui.add(TextEdit::singleline(value).hint_text(hint).desired_width(ui.available_width() - 110.0)).labelled_by(label.id);
                 if !self.servers.is_empty() {
@@ -534,24 +544,50 @@ mod tests {
         panic!("nothing has happened: {:?}, {} lists", window.news, window.remote.lists.len());
     }
 
+    fn show(ui: &mut Ui, state: &mut Shown) {
+        let outcome = state.window.show(ui.ctx(), &mut state.preferences, &crate::theme::DARK);
+        if outcome != Outcome::Stay {
+            state.outcome = outcome;
+        }
+    }
+
+    /// A catalog with the bundles `a.bundle` and `b.bundle`
+    const CATALOG: &[u8] = br#"{"m_InternalIds": ["{Game.Server}/a.bundle", "{Game.Server}/b.bundle"],
+        "m_ProviderIds": ["AssetBundleProvider"],
+        "m_EntryDataString": "AgAAAAAAAAAAAAAA/////wAAAAD/////AAAAAAAAAAABAAAAAAAAAP////8AAAAA/////wAAAAAAAAAA"}"#;
+
+    #[test]
+    fn newer_lists_need_all_parts_of_the_address() {
+        let server = serve(vec![("/prod/catalog_1.json", CATALOG.to_vec())]);
+        let newer = vec![format!("{server}/{{Game.Channel}}/catalog_1.json")];
+        let list = RemoteList { kind: remote::Kind::Addressables, origin: "catalog.json".into(), newer, bundles: Vec::new() };
+        let preferences = Preferences::default();
+        let mut remote = Remote::default();
+        remote.lists.push(list);
+        let window = RemoteWindow::new(remote, Vec::new(), "My game.apk", vec!["My game.apk".into()], &preferences);
+        let state = Shown { window, preferences, outcome: Outcome::Stay };
+        let mut harness = Harness::builder().with_size(vec2(1000.0, 900.0)).allow_missing_glyphs().build_ui_state(show, state);
+        harness.run_steps(4);
+        harness.get_by_label("Look for a newer list").click();
+        harness.run_steps(4);
+        assert!(harness.query_by_label_contains("Enter “Game.Channel” above first").is_some());
+
+        harness.state_mut().window.values.insert("Game.Channel".to_owned(), "prod".to_owned());
+        harness.get_by_label("Look for a newer list").click();
+        wait(&mut harness, |h| h.query_by_label_contains("2 of 2 missing").is_some());
+        assert!(harness.query_by_label_contains("above first").is_none());
+    }
+
     #[test]
     fn bundles_from_a_list_are_downloaded() {
         let downloads = std::env::temp_dir().join(format!("rustripper-remote-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&downloads);
         // The catalog has two bundles, and only the first one is on the server.
-        let catalog = br#"{"m_InternalIds": ["{Game.Server}/a.bundle", "{Game.Server}/b.bundle"], "m_ProviderIds": ["AssetBundleProvider"],
-            "m_EntryDataString": "AgAAAAAAAAAAAAAA/////wAAAAD/////AAAAAAAAAAABAAAAAAAAAP////8AAAAA/////wAAAAAAAAAA"}"#;
-        let server = serve(vec![("/catalog_1.json", catalog.to_vec()), ("/files/a.bundle", b"UnityFS".to_vec())]);
+        let server = serve(vec![("/catalog_1.json", CATALOG.to_vec()), ("/files/a.bundle", b"UnityFS".to_vec())]);
         let preferences = Preferences { download_folder: Some(downloads.clone()), ..Default::default() };
         let mut window = RemoteWindow::new(Remote::default(), Vec::new(), "My game.apk", vec!["My game.apk".into()], &preferences);
         window.address = format!("{server}/catalog_1.json");
         window.values.insert("Game.Server".to_owned(), format!("{server}/files/"));
-        let show = |ui: &mut Ui, state: &mut Shown| {
-            let outcome = state.window.show(ui.ctx(), &mut state.preferences, &crate::theme::DARK);
-            if outcome != Outcome::Stay {
-                state.outcome = outcome;
-            }
-        };
         let state = Shown { window, preferences, outcome: Outcome::Stay };
         let mut harness = Harness::builder().with_size(vec2(1000.0, 900.0)).allow_missing_glyphs().build_ui_state(show, state);
         harness.run();

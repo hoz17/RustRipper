@@ -129,7 +129,7 @@ Nhiều game chỉ có một phần asset trong APK, phần còn lại tải t�
 | YooAsset | File `.bytes` của package | Bạn nhập, vì danh sách không ghi |
 | AssetBundle của Unity | `AssetBundleManifest` | Bạn nhập, vì danh sách không ghi |
 
-- **Tìm danh sách mới hơn** hỏi server xem có danh sách mới hơn bản trong game không.
+- **Tìm danh sách mới hơn** hỏi server xem có danh sách mới hơn bản trong game không. Nếu game chỉ tính một phần của địa chỉ khi chạy, chẳng hạn tên kênh, hãy nhập phần đó trước.
 - Nếu một phần địa chỉ chỉ được tính khi game chạy, cửa sổ hiện ô để nhập. Menu **Có trong code** gợi ý các địa chỉ tìm thấy trong code của game.
 - **Danh sách khác** nhận địa chỉ của catalog, danh sách YooAsset, hoặc thư mục asset bundle. Dùng khi game không có sẵn danh sách.
 - App không dò tìm file trên server, mà chỉ tải các file có trong danh sách. Địa chỉ mà game nhận từ API lúc chạy thì app không tự tìm được.

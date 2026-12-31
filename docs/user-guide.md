@@ -34,7 +34,7 @@ Many games contain only a part of their assets and load the others from a server
 | YooAsset | The `.bytes` file of the package | You enter it, because the list does not have it |
 | Asset bundles of Unity | The `AssetBundleManifest` | You enter it, because the list does not have it |
 
-- **Look for a newer list** asks the server whether there is a newer list than the one in the game.
+- **Look for a newer list** asks the server whether there is a newer list than the one in the game. If the game calculates a part of the address when it runs, such as the name of a channel, enter it first.
 - If a part of the address is only calculated when the game runs, there is a field for it. The menu **In the code** suggests addresses which are in the code of the game.
 - **Another list** takes the address of a catalog, a list of YooAsset, or a folder with asset bundles. This helps if the game has no list.
 - The program does not search the server for files. It only downloads those which are in a list. Addresses which a game asks its own service for cannot be found.
