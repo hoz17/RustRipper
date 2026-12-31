@@ -36,7 +36,8 @@ impl Transfer {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Failure {
-    /// The answer of the server, such as 404
+    /// The answer of the server, such as 404. `curl` only tells that it was an error.
+    #[cfg_attr(not(windows), allow(dead_code))]
     Status(u32),
     Cancelled,
     Other(String),

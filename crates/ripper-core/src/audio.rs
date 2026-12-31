@@ -656,17 +656,19 @@ mod tests {
 
     #[test]
     fn nothing_follows_after_the_end_of_vorbis_sounds() {
-        let (&checksum, _) = VORBIS_HEADERS.iter().find(|(_, setup)| read_mode_sizes(setup).unwrap().len() == 2).unwrap();
         // Every packet is empty and has a small block, which gives 128 samples together with the one before.
         let data: Vec<u8> = (0..20).flat_map(|_| [1, 0, 0]).collect();
-        for (samples, packets) in [(300, 2), (384, 2), (385, 3)] {
-            let file = stream(1, samples, Some(checksum)).vorbis_file(&data).unwrap();
-            assert_eq!(ogg_length(&file), Some(samples));
-            // The first two packets are in the page before.
-            let last = file.windows(4).rposition(|part| part == b"OggS").unwrap();
-            assert_eq!((file[last + 5], usize::from(file[last + 26])), (4, packets), "{samples}");
-            let sound = Sound { extension: "ogg", data: file.into(), length: Some(samples) };
-            assert_eq!(to_wave(sound).unwrap().data.len(), 44 + samples * 2);
+        for &checksum in VORBIS_HEADERS.keys() {
+            for (samples, packets) in [(300, 2), (384, 2), (385, 3)] {
+                // Many of the headers join two channels, so they are not valid for one.
+                let file = stream(2, samples, Some(checksum)).vorbis_file(&data).unwrap();
+                assert_eq!(ogg_length(&file), Some(samples));
+                // The first two packets are in the page before.
+                let last = file.windows(4).rposition(|part| part == b"OggS").unwrap();
+                assert_eq!((file[last + 5], usize::from(file[last + 26])), (4, packets), "{checksum:x}: {samples}");
+                let sound = Sound { extension: "ogg", data: file.into(), length: Some(samples) };
+                assert_eq!(to_wave(sound).unwrap().data.len(), 44 + samples * 4, "{checksum:x}");
+            }
         }
     }
 
