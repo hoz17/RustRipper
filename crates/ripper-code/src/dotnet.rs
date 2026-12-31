@@ -386,6 +386,21 @@ impl Module {
         String::from_utf16_lossy(&bytes.as_chunks::<2>().0.iter().map(|&b| u16::from_le_bytes(b)).collect::<Vec<_>>())
     }
 
+    /// All texts in the code of methods
+    pub fn user_strings(&self) -> Vec<String> {
+        let data = &self.data[self.user_strings.clone()];
+        let mut texts = Vec::new();
+        // The first byte is an empty text.
+        let mut offset = 1;
+        while let Some(rest) = data.get(offset..).filter(|rest| !rest.is_empty()) {
+            let mut reader = Reader::little(rest);
+            let Ok(length) = compressed(&mut reader) else { break };
+            texts.push(self.user_string(offset as u32));
+            offset += reader.position() + length as usize;
+        }
+        texts
+    }
+
     /// The rows of another table which belong to a row, when each row only says where they start
     fn list(&self, table: usize, row: u32, column: usize, target: usize) -> Range<u32> {
         let start = self.cell(table, row, column).max(1);

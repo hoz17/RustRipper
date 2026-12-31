@@ -4,15 +4,17 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 
+use ripper_core::encrypted::Keys;
+use ripper_core::game::GameCode;
 use ripper_core::options::{OpenOptions, PackageSource, ScriptDetail};
 use ripper_core::project::{Project, ScriptSources};
 use ripper_core::{Game, Progress};
-use ripper_io::{Error, Result, bail};
+use ripper_io::{Error, Result, UnityVersion, bail};
 
 use crate::arm64::program::Program;
 use crate::binary::Binary;
 use crate::decompile::Decompiler;
-use crate::dotnet::DotNet;
+use crate::dotnet::{DotNet, Module};
 use crate::il::DotNetCode;
 use crate::il2cpp::Il2Cpp;
 use crate::metadata::Metadata;
@@ -43,7 +45,8 @@ pub struct Opened {
 
 /// Opens a game together with its code.
 pub fn open<P: AsRef<Path>>(paths: &[P], options: &OpenOptions, progress: &Progress) -> Result<Opened> {
-    let mut game = Game::open(paths, options.version, progress)?;
+    let keys = Keys { known: options.key.as_deref(), texts: Some(&texts) };
+    let mut game = Game::open_with_keys(paths, options.version, &keys, progress)?;
     if game.assets().next().is_none() {
         bail!("no assets of a Unity game were found");
     }
@@ -67,6 +70,14 @@ pub fn open<P: AsRef<Path>>(paths: &[P], options: &OpenOptions, progress: &Progr
         Err(error) => Some(error),
     };
     Ok(Opened { project: Project::new(Arc::new(game), scripts, options.folders, progress)?, code_error })
+}
+
+/// All texts in the code of a game. The key for encrypted files is often one of them.
+pub fn texts(code: &GameCode, version: UnityVersion) -> Vec<String> {
+    if let Some(metadata) = code.metadata.as_ref().and_then(|data| Metadata::read(data.clone(), version).ok()) {
+        return (0..metadata.literal_count()).filter_map(|number| metadata.literal(number)).collect();
+    }
+    code.assemblies.iter().filter_map(|(_, data)| Module::read(data.clone()).ok()).flat_map(|module| module.user_strings()).collect()
 }
 
 impl GameSource {

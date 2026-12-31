@@ -36,7 +36,7 @@ flowchart LR
 `ripper_code::open` is the entry for all of this. It returns a `Project`, and the reason if the code of the game cannot be read.
 
 1. **`ripper_io::files`** lists the files of a folder or archive. Files are mapped into the memory instead of being read.
-2. **`ripper_io::bundle`** unpacks asset bundles.
+2. **`ripper_io::bundle`** unpacks asset bundles. For files which it cannot read, `ripper_core::encrypted` collects possible keys, and `ripper_io::cipher` tries them.
 3. **`ripper_io::serialized`** reads the list of objects of each serialized file. The objects themselves are read when they are needed.
 4. **`ripper_core::game`** connects the files, so that references between them can be followed.
 5. **`ripper_code::load`** reads the code: .NET assemblies, or `global-metadata.dat` with the native program.
@@ -46,6 +46,8 @@ flowchart LR
 ## Decisions
 
 **Values have no fixed classes.** There are hundreds of classes, and their fields change with the version of Unity. An asset is read with its *type tree* into a `Value`, whose fields are asked for by name: `value.int("m_Width")`. Missing fields give zero or nothing. The type tree comes from the file or from `type_tree.tpk`, which has the fields of all classes in all versions.
+
+**Encryption is recognized by its result, not by the game.** There is no list of games. The start of a bundle is known, so what became of it shows the key or whether a possible key is right. A bundle is only accepted if its compressed blocks and its serialized files can be read, so files which are something else do no harm. The code of the game is only searched for keys if bundles are left. `ripper_code::load::texts` does this, because `ripper-core` does not know the code.
 
 **Files are created late.** Opening a game only reads the lists of objects. This keeps the start short, and the window and the export cannot give different results.
 

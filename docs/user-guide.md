@@ -15,6 +15,24 @@ Drop the game on the window, choose it with **Open folder…** or **Open file…
 
 If the scripts of a game cannot be read, for example because its `global-metadata.dat` is encrypted, the assets can be used anyway. The window shows the reason.
 
+### Encrypted asset bundles
+
+Many games encrypt or hide their asset bundles, for example with YooAsset. These methods are recognized:
+
+| Method | Where the key comes from |
+|---|---|
+| Other data in front of the bundle, or a replaced signature | None is needed |
+| XOR or an addition with a repeated key of up to about 35 bytes, or with a counter | Calculated from the start of the bundle |
+| XOR, an addition or a subtraction with a longer key | The name of the bundle or of the file, a text in the code of the game, or the key which you give |
+| AES-ECB, AES-CBC, AES-CTR | A text in the code of the game, or the key which you give. The initialization vector is not needed |
+| The encryption of the Chinese version of Unity | The same |
+
+A game can encrypt only the first part of its files, and put unused bytes in front of it. Texts are tried as they are, as hexadecimal digits, as Base64, and as their MD5 and SHA-256 hashes.
+
+The status bar tells how many files were decrypted and how many cannot be read. Move the mouse over it to see the method or the reason. If you know the key, write it into **Settings › Opening games**, or use `--key`.
+
+Not supported are other methods, keys which the game calculates in another way (for example from a password and a salt) or loads from a server, and encrypted files which are not bundles, such as `global-metadata.dat`.
+
 ## The window
 
 The left side shows the files of the Unity project that can be made from the game, as a tree. Folders which only contain one folder share a line, as on websites for git. The right side shows the selected file. Its content is only created when it is selected.
@@ -74,7 +92,7 @@ The gear at the top right or Ctrl+, opens the settings. Every change is used at 
 |---|---|
 | General | Language, light or dark, size of the interface, opening the last game at the start, number of processor cores, list of recent games |
 | Viewing files | Size of the letters in code, line numbers, playing sounds and videos when they are selected, repeating, volume, grid of 3D models |
-| Opening games | How much of the scripts is created, original packages or restored code, folders for assets of bundles, Unity version for files which do not contain it |
+| Opening games | How much of the scripts is created, original packages or restored code, folders for assets of bundles, Unity version for files which do not contain it, key for encrypted files |
 | Exporting | Formats of textures and sounds, `.meta` files, additional images of sprites and models of meshes, folder, kinds of files which are selected at first |
 | Updates | Whether the program looks for a new version when it opens, a button to look now, and one to install it |
 | About | Version, source code, folder with the saved settings |
@@ -151,6 +169,7 @@ rustripper-cli export <game>... --output <folder> [--only <text>]
 | `--scripts` | `full`, `declarations`, `none` |
 | `--folders` | `original`, `types` |
 | `--unity` | The version for files which do not contain it, such as `2022.3.0f1` |
+| `--key` | The key for encrypted asset bundles, as text, hexadecimal digits or Base64 |
 | `--packages` | `original`, `installed`, `game` |
 | `--images` | `png`, `tga`, `bmp`, `jpg` |
 | `--sounds` | `original`, `wav` |
@@ -178,6 +197,7 @@ Scripts of Mono games come from .NET code and are close to the original. Scripts
 | Windows warns at the first start | The program is not signed. |
 | "the metadata is encrypted or damaged" | The game protects its code. Only the assets can be read. |
 | "the game has no code which can be read" | The program or `global-metadata.dat` is missing. Split games have them in different APK files: open all of them. |
+| "files seem to be asset bundles, but are encrypted in an unknown way" | The key was not found, or the method is not known. See [Encrypted asset bundles](#encrypted-asset-bundles). |
 | Objects look wrong in Unity | Not all shaders can be decompiled, see [status.md](status.md). |
 | "The files … cannot be replaced" during an update | The folder of the program is protected, for example in `Program Files`. Move the program to another folder, or unpack the zip file there yourself. |
 | An exported project has compile errors | Install the Unity version of the game, or choose the editor in the settings, and export all scripts again. See [Scripts which compile](#scripts-which-compile). |

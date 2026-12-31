@@ -58,6 +58,7 @@ The pictures show *Trash Dash*, the [Endless Runner Sample Game](https://github.
 | Games and computers | |
 |---|---|
 | Opened without unpacking | Game folders, APK, XAPK, OBB, IPA, asset bundles, `.assets` files |
+| Encrypted asset bundles | 🟡 XOR, additions, AES and the encryption of the Chinese version of Unity, if the key can be found or is given. See [the guide](docs/user-guide.md#encrypted-asset-bundles) |
 | Windows x64 and x86, macOS on Apple silicon | ✅ Tried with games, with the same results |
 | Windows on ARM64 | 🟡 Built, but not tried on such a computer |
 | Linux x64 | 🟡 Tried with one game in Ubuntu 22.04 under WSL, with the same results. Not tried on a computer with only Linux |

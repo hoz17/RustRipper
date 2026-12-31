@@ -5,6 +5,7 @@ pub mod assemblies;
 pub mod audio;
 pub mod class;
 pub mod convert;
+pub mod encrypted;
 pub mod export;
 pub mod game;
 pub mod interface;

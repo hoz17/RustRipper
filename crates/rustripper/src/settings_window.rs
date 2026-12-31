@@ -236,6 +236,21 @@ impl SettingsWindow {
                 }
             },
         );
+        rows.row(
+            ["Key for encrypted files", "Khóa cho file mã hóa"],
+            [
+                "Only needed if the status bar says that bundles cannot be read. Text, hexadecimal digits or Base64.",
+                "Chỉ cần khi thanh trạng thái báo có bundle không đọc được. Dạng chữ, số hex hoặc Base64.",
+            ],
+            |ui| {
+                let mut key = open.key.clone().unwrap_or_default();
+                let response = ui.add(TextEdit::singleline(&mut key).desired_width(200.0));
+                if response.changed() {
+                    open.key = Some(key).filter(|key| !key.is_empty());
+                }
+                response
+            },
+        );
     }
 }
 
@@ -734,7 +749,8 @@ mod tests {
     fn wrong_versions_are_not_used() {
         let mut harness = open(Page::Opening, Words::English);
         for (text, version) in [("2021.3.5f1", "2021.3.5f1"), ("x", "2021.3.5f1x"), ("", "2021.3.5f1x")] {
-            let field = harness.get_by_role(Role::TextInput);
+            // The second field is for the key.
+            let field = harness.get_all_by_role(Role::TextInput).next().unwrap();
             field.focus();
             if !text.is_empty() {
                 field.type_text(text);
@@ -743,6 +759,20 @@ mod tests {
             assert_eq!(harness.state().window.version, version);
         }
         assert_eq!(harness.state().preferences.open.version.map(|v| v.to_string()).as_deref(), Some("2021.3.5f1"));
+    }
+
+    #[test]
+    fn a_key_can_be_written() {
+        let mut harness = open(Page::Opening, Words::English);
+        let field = |harness: &Harness<'static, Shown>, text: &str| {
+            let field = harness.get_all_by_role(Role::TextInput).last().unwrap();
+            field.focus();
+            field.type_text(text);
+        };
+        field(&harness, "secret");
+        harness.run();
+        assert_eq!(harness.state().preferences.open.key.as_deref(), Some("secret"));
+        assert_eq!(harness.state().preferences.open.version, None);
     }
 
     #[test]

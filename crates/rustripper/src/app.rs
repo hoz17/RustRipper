@@ -457,6 +457,8 @@ fn load(paths: &[PathBuf], options: &OpenOptions, progress: &Progress) -> ripper
 fn translated_step(step: &str, words: Words) -> String {
     let vietnamese = match step {
         "Reading files" => "Đang đọc file",
+        "Opening encrypted files" => "Đang mở file mã hóa",
+        "Searching for the key of encrypted files" => "Đang tìm khóa của file mã hóa",
         "Reading code" => "Đang đọc mã nguồn",
         "Reading objects" => "Đang đọc đối tượng",
         "Arranging files" => "Đang sắp xếp file",
@@ -804,7 +806,19 @@ impl Opened {
             ui.label(RichText::new(&self.name).size(12.0));
             ui.weak(RichText::new(format!("Unity {}", self.project.game.version)).size(12.0));
             ui.weak(RichText::new(format!("{} {}", number(self.project.files.len()), words.pick("files", "file"))).size(12.0));
-            let missing = self.project.game.missing_files();
+            let game = &self.project.game;
+            if !game.encryption.is_empty() {
+                let count = game.encryption.iter().map(|(_, count)| count).sum();
+                let text = format!("{} {}", number(count), words.pick("decrypted", "file đã giải mã"));
+                let methods: Vec<String> = game.encryption.iter().take(30).map(|(method, count)| format!("{count}: {method}")).collect();
+                ui.weak(RichText::new(text).size(12.0)).on_hover_text(methods.join("\n"));
+            }
+            if !game.problems.is_empty() {
+                let text = format!("{} {}", number(game.problems.len()), words.pick("problems", "lỗi đọc file"));
+                ui.label(RichText::new(text).size(12.0).color(palette.code.type_name))
+                    .on_hover_text(game.problems.iter().take(30).map(String::as_str).collect::<Vec<_>>().join("\n"));
+            }
+            let missing = game.missing_files();
             if !missing.is_empty() {
                 let text = format!("{} {}", missing.len(), words.pick("missing files", "file bị thiếu"));
                 ui.label(RichText::new(text).size(12.0).color(palette.code.type_name))

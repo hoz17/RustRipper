@@ -72,6 +72,8 @@ pub struct OpenOptions {
     pub packages: PackageSource,
     /// The folder of a Unity editor, for editors which Unity Hub does not know
     pub editor: Option<PathBuf>,
+    /// The key for encrypted asset bundles, if it cannot be found in the game
+    pub key: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -58,6 +58,7 @@
 | Game và máy | |
 |---|---|
 | Mở được mà không cần giải nén | Thư mục game, APK, XAPK, OBB, IPA, asset bundle, file `.assets` |
+| Asset bundle bị mã hóa | 🟡 XOR, cộng trừ, AES và mã hóa của bản Unity Trung Quốc, nếu tìm được khóa hoặc bạn nhập khóa. Xem [bên dưới](#asset-bundle-bị-mã-hóa) |
 | Windows x64 và x86, macOS Apple Silicon | ✅ Đã thử với game, kết quả giống nhau |
 | Windows ARM64 | 🟡 Build được, chưa thử trên máy thật |
 | Linux x64 | 🟡 Đã thử với một game trên Ubuntu 22.04 trong WSL, kết quả giống nhau. Chưa thử trên máy chỉ cài Linux |
@@ -107,6 +108,24 @@ Kéo game vào cửa sổ, hoặc dùng nút **Mở thư mục…** / **Mở fil
 | File asset | `.assets`, `level0`, `globalgamemanagers`… |
 
 Nếu không đọc được script, ví dụ vì `global-metadata.dat` bị mã hóa, bạn vẫn dùng được các asset. Cửa sổ sẽ hiện lý do.
+
+### Asset bundle bị mã hóa
+
+Nhiều game mã hóa hoặc giấu asset bundle, ví dụ game dùng YooAsset. App tự nhận ra các kiểu sau:
+
+| Kiểu | Khóa lấy từ đâu |
+|---|---|
+| Có dữ liệu khác nằm trước bundle, hoặc chữ ký bị thay | Không cần khóa |
+| XOR hoặc cộng với khóa lặp lại không quá khoảng 35 byte, hoặc với bộ đếm | Tính ra từ phần đầu của bundle |
+| XOR, cộng hoặc trừ với khóa dài hơn | Tên bundle, tên file, chuỗi trong code của game, hoặc khóa bạn nhập |
+| AES-ECB, AES-CBC, AES-CTR | Chuỗi trong code của game hoặc khóa bạn nhập. Không cần biết IV |
+| Mã hóa của bản Unity Trung Quốc | Như trên |
+
+Game có thể chỉ mã hóa phần đầu của file, và có thể chèn thêm byte trước đó. Chuỗi được thử ở dạng chữ, số hex, Base64, MD5 và SHA-256.
+
+Thanh trạng thái cho biết đã giải mã bao nhiêu file, và bao nhiêu file không đọc được. Đưa chuột vào để xem kiểu mã hóa hoặc lý do. Nếu bạn biết khóa, nhập vào **Cài đặt › Mở game** hoặc dùng `--key`.
+
+App không mở được kiểu mã hóa khác, khóa được tính lúc chạy (ví dụ từ mật khẩu và salt) hay tải từ server, và file bị mã hóa mà không phải bundle, như `global-metadata.dat`.
 
 ## Xem file
 
@@ -167,7 +186,7 @@ Bấm nút bánh răng ở góc trên bên phải, hoặc Ctrl+,. Mọi thay đ�
 |---|---|
 | Chung | Ngôn ngữ, sáng hoặc tối, cỡ giao diện, mở lại game gần nhất khi khởi động, số nhân CPU, danh sách game gần đây |
 | Xem file | Cỡ chữ của code, số dòng, tự phát âm thanh và video khi chọn, lặp lại, âm lượng, lưới của model 3D |
-| Mở game | Mức độ tạo script, thư mục cho asset của bundle, phiên bản Unity cho file không ghi phiên bản |
+| Mở game | Mức độ tạo script, thư mục cho asset của bundle, phiên bản Unity cho file không ghi phiên bản, khóa cho file mã hóa |
 | Xuất file | Định dạng texture và âm thanh, file `.meta`, xuất thêm sprite dạng PNG và mesh dạng OBJ, thư mục, các loại file được chọn sẵn |
 | Cập nhật | Bật tắt việc kiểm tra bản mới khi mở app, kiểm tra ngay, cài bản mới |
 | Giới thiệu | Phiên bản, mã nguồn, thư mục chứa file cài đặt |
@@ -231,6 +250,7 @@ rustripper-cli export <game> --output <thư mục> [--only <chữ có trong đư
 | `--scripts` | `full`, `declarations`, `none` |
 | `--folders` | `original`, `types` |
 | `--unity` | Phiên bản cho file không ghi phiên bản, ví dụ `2022.3.0f1` |
+| `--key` | Khóa cho asset bundle bị mã hóa, dạng chữ, số hex hoặc Base64 |
 | `--images` | `png`, `tga`, `bmp`, `jpg` |
 | `--sounds` | `original`, `wav` |
 | `--meta` | `yes`, `no` |

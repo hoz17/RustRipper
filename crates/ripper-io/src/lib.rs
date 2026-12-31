@@ -1,6 +1,8 @@
 //! Reads the files of Unity games: folders and archives, asset bundles, serialized files and the values of their objects.
 
 pub mod bundle;
+mod china;
+pub mod cipher;
 mod error;
 pub mod files;
 mod reader;

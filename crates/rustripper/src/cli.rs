@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use ripper_code::repair::{Check, export_checked};
-use ripper_core::Progress;
 use ripper_core::options::{Choice, ExportOptions, OpenOptions};
+use ripper_core::{Game, Progress};
 
 const HELP: &str = "Shows and exports the content of Unity games.
 
@@ -22,6 +22,8 @@ Options for opening games:
     --scripts full|declarations|none   How much of the scripts is created
     --folders original|types           Where assets of bundles are placed
     --unity <version>                  The version for files which do not contain it
+    --key <text>                       The key for encrypted asset bundles, if it is not found in the game. It can also be
+                                       written as hexadecimal digits or Base64
     --packages original|installed|game Whether the project uses original packages, which Unity downloads from its registry
                                        and OpenUPM, only those of an installed editor, or restored code
 Options for exporting:
@@ -36,7 +38,7 @@ Options for exporting:
     --editor <folder>                  The Unity editor, if Unity Hub does not know it
 The first of the choices is used if an option is missing, but there are no additional images and models then.";
 
-const OPTIONS: [&str; 16] = [
+const OPTIONS: [&str; 17] = [
     "output",
     "only",
     "file",
@@ -44,6 +46,7 @@ const OPTIONS: [&str; 16] = [
     "scripts",
     "folders",
     "unity",
+    "key",
     "packages",
     "images",
     "sounds",
@@ -113,6 +116,7 @@ impl Arguments {
             version,
             packages: self.choice("packages")?,
             editor: self.option("editor").map(PathBuf::from),
+            key: self.option("key").map(str::to_owned),
         })
     }
 
@@ -150,6 +154,18 @@ fn print_check(check: &Check) {
     }
 }
 
+/// Tells how encrypted files were opened, and which files are missing because they cannot be read.
+fn print_problems(game: &Game) {
+    for (method, count) in &game.encryption {
+        eprintln!("{count} encrypted files were opened: {method}");
+    }
+    const SHOWN: usize = 10;
+    game.problems.iter().take(SHOWN).for_each(|problem| eprintln!("Not read: {problem}"));
+    if game.problems.len() > SHOWN {
+        eprintln!("{} more problems", game.problems.len() - SHOWN);
+    }
+}
+
 fn run(arguments: &Arguments) -> Result<(), String> {
     if arguments.command.is_empty() || arguments.command == "help" || arguments.option("help").is_some() {
         println!("{HELP}");
@@ -163,6 +179,7 @@ fn run(arguments: &Arguments) -> Result<(), String> {
     let progress = Progress::default();
     let ripper_code::Opened { project, code_error } =
         ripper_code::open(&arguments.games, &open_options, &progress).map_err(|e| e.to_string())?;
+    print_problems(&project.game);
     if let Some(error) = code_error {
         eprintln!("The scripts cannot be read: {error}");
     }

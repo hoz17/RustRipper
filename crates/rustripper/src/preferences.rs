@@ -162,6 +162,7 @@ impl Preferences {
         read(&mut open.folders, choice(&stored["folders"]));
         read(&mut open.packages, choice(&stored["packages"]));
         open.version = stored["unity_version"].as_str().and_then(|v| v.parse().ok());
+        open.key = stored["key"].as_str().map(str::to_owned);
 
         let (export, stored) = (&mut result.export, &value["export"]);
         read(&mut export.images, choice(&stored["images"]));
@@ -198,6 +199,7 @@ impl Preferences {
                 "folders": self.open.folders.code(),
                 "packages": self.open.packages.code(),
                 "unity_version": self.open.version.map(|v| v.to_string()),
+                "key": self.open.key,
             },
             "export": {
                 "images": self.export.images.code(),
@@ -270,6 +272,7 @@ mod tests {
                 version: "2021.3.5f1".parse().ok(),
                 packages: PackageSource::Game,
                 editor: None,
+                key: Some("secret".into()),
             },
             export: ExportOptions {
                 images: ImageFormat::Tga,

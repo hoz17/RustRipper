@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use rayon::prelude::*;
-use ripper_io::bundle::{ArchiveKind, read_archive};
+use ripper_io::bundle::{ArchiveEntry, ArchiveKind, read_archive};
 use ripper_io::files::{GameFile, check_size, group_split_files, is_zip, list_folder, list_zip, load_parts, map_file, single_file};
 use ripper_io::serialized::{SerializedFile, fix_file_name};
 use ripper_io::tpk::TypeDatabase;
@@ -13,6 +13,7 @@ use ripper_io::types::TypeNode;
 use ripper_io::{Bytes, Error, Pointer, Result, UnityVersion, Value};
 
 use crate::class;
+use crate::encrypted::{self, Keys, Locked, YOO_ASSET};
 use crate::progress::Progress;
 use crate::references;
 
@@ -77,6 +78,8 @@ pub struct Game {
     pub code: GameCode,
     /// Files which could not be read, with the reason.
     pub problems: Vec<String>,
+    /// How asset bundles were encrypted, with the count of files for each method
+    pub encryption: Vec<(String, usize)>,
     resources: HashMap<String, Bytes>,
     script_names: HashMap<AssetId, ScriptName>,
     script_types: Option<Box<dyn ScriptTypes>>,
@@ -84,11 +87,28 @@ pub struct Game {
 
 /// A file which was found, with everything that is known without reading its content.
 enum Found {
-    Serialized { path: String, bundle: Option<String>, content: Box<SerializedFile> },
-    Resource { name: String, data: Bytes },
-    Assembly { name: String, data: Bytes },
+    Serialized {
+        path: String,
+        bundle: Option<String>,
+        content: Box<SerializedFile>,
+    },
+    Resource {
+        name: String,
+        data: Bytes,
+    },
+    Assembly {
+        name: String,
+        data: Bytes,
+    },
     Metadata(Bytes),
-    Binary { path: String, data: Bytes },
+    Binary {
+        path: String,
+        data: Bytes,
+    },
+    /// A list of bundles, which has their names
+    BundleList(Bytes),
+    /// A file which may be encrypted
+    Locked(Locked),
     Problem(String),
 }
 
@@ -97,6 +117,11 @@ impl Game {
     ///
     /// The version is used if no file contains the version of Unity.
     pub fn open(paths: &[impl AsRef<Path>], version: Option<UnityVersion>, progress: &Progress) -> Result<Game> {
+        Self::open_with_keys(paths, version, &Keys::default(), progress)
+    }
+
+    /// Opens a game, and uses the keys if files are encrypted.
+    pub fn open_with_keys(paths: &[impl AsRef<Path>], version: Option<UnityVersion>, keys: &Keys, progress: &Progress) -> Result<Game> {
         progress.start("Finding files", 0);
         let mut files = Vec::new();
         let mut name = String::new();
@@ -119,11 +144,18 @@ impl Game {
         progress.start("Reading files", files.len());
         let found: Vec<Found> = files
             .par_iter()
-            .flat_map_iter(|(path, parts)| {
+            .enumerate()
+            .flat_map_iter(|(file, (path, parts))| {
                 let mut found = Vec::new();
                 if !progress.is_cancelled() {
-                    if let Err(error) = load(path, parts).and_then(|data| examine(path, None, data, &mut found)) {
-                        found.push(Found::Problem(error.within(path).to_string()));
+                    match load(path, parts) {
+                        Ok(data) if data.is_empty() => {}
+                        Ok(data) => match examine(path, None, data, &mut found) {
+                            Ok(()) if found.is_empty() => found.push(Found::Locked(Locked { file, reason: None })),
+                            Ok(()) => {}
+                            Err(reason) => found.push(Found::Locked(Locked { file, reason: Some(reason) })),
+                        },
+                        Err(error) => found.push(Found::Problem(error.within(path).to_string())),
                     }
                 }
                 progress.advance();
@@ -137,13 +169,33 @@ impl Game {
             files: Vec::new(),
             code: GameCode::default(),
             problems: Vec::new(),
+            encryption: Vec::new(),
             resources: HashMap::new(),
             script_names: HashMap::new(),
             script_types: None,
         };
+        let (mut locked, mut lists) = (Vec::new(), Vec::new());
         for item in found {
-            game.add(item);
+            match item {
+                Found::Locked(file) => locked.push(file),
+                Found::BundleList(list) => lists.push(list),
+                item => game.add(item),
+            }
         }
+        let known_version = game.newest_version().or(version);
+        let opened = encrypted::open(&files, locked, &lists, &game.code, known_version, keys, progress)?;
+        let found: Vec<Found> = opened
+            .bundles
+            .into_par_iter()
+            .flat_map_iter(|(file, entries)| {
+                let mut found = Vec::new();
+                examine_entries(&files[file].0, ArchiveKind::FileSystem, entries, &mut found);
+                found
+            })
+            .collect();
+        found.into_iter().for_each(|item| game.add(item));
+        game.encryption = opened.methods;
+        game.problems.extend(opened.problems);
         if game.files.is_empty() {
             let reason = game.problems.first().map(|p| format!(". The first problem: {p}")).unwrap_or_default();
             return Err(Error::new(format!("there are no Unity files here{reason}")));
@@ -171,12 +223,19 @@ impl Game {
                 }
             }
             Found::Problem(problem) => self.problems.push(problem),
+            // Only files outside of bundles can be these, and they are opened before.
+            Found::BundleList(_) | Found::Locked(_) => {}
         }
+    }
+
+    /// The version of Unity according to the files, if one of them has it
+    fn newest_version(&self) -> Option<UnityVersion> {
+        self.files.iter().map(|f| f.content.version).filter(|v| !v.is_stripped()).max()
     }
 
     fn link(&mut self, default_version: UnityVersion) {
         self.files.sort_by_cached_key(|f| (f.bundle.clone(), natural_key(&f.path)));
-        self.version = self.files.iter().map(|f| f.content.version).filter(|v| !v.is_stripped()).max().unwrap_or(default_version);
+        self.version = self.newest_version().unwrap_or(default_version);
         let mut names = HashMap::new();
         for (index, file) in self.files.iter().enumerate() {
             names.entry(fix_file_name(&file.name)).or_insert(index as u32);
@@ -470,20 +529,15 @@ fn examine(path: &str, bundle: Option<&str>, data: Bytes, found: &mut Vec<Found>
         return Ok(());
     }
     if let Some(kind) = ArchiveKind::detect(&data) {
-        for entry in read_archive(kind, &data)? {
-            if entry.path.is_empty() {
-                // A compressed file
-                let inner = path.strip_suffix(".gz").or_else(|| path.strip_suffix(".br")).unwrap_or(path);
-                examine(inner, bundle, entry.data, found)?;
-            } else {
-                // `data.unity3d` holds the files of the game itself.
-                let bundle = if name == "data.unity3d" || kind == ArchiveKind::WebData { None } else { Some(path) };
-                let entry_path = if bundle.is_some() { format!("{path}/{}", entry.path) } else { entry.path };
-                if let Err(error) = examine(&entry_path, bundle, entry.data, found) {
-                    found.push(Found::Problem(error.within(&entry_path).to_string()));
-                }
-            }
+        let mut entries = read_archive(kind, &data)?;
+        if let [entry] = &mut entries[..]
+            && entry.path.is_empty()
+        {
+            // A compressed file
+            let inner = path.strip_suffix(".gz").or_else(|| path.strip_suffix(".br")).unwrap_or(path);
+            return examine(inner, bundle, std::mem::take(&mut entry.data), found);
         }
+        examine_entries(path, kind, entries, found);
         return Ok(());
     }
     if SerializedFile::is_serialized_file(&data) {
@@ -492,7 +546,9 @@ fn examine(path: &str, bundle: Option<&str>, data: Bytes, found: &mut Vec<Found>
         return Ok(());
     }
     let lower = name.to_lowercase();
-    if data.starts_with(&[0xAF, 0x1B, 0xB1, 0xFA]) {
+    if data.starts_with(YOO_ASSET) && bundle.is_none() {
+        found.push(Found::BundleList(data));
+    } else if data.starts_with(&[0xAF, 0x1B, 0xB1, 0xFA]) {
         found.push(Found::Metadata(data));
     } else if lower == "libil2cpp.so" || lower == "gameassembly.dll" || lower == "gameassembly.dylib" || name == "UnityFramework" {
         found.push(Found::Binary { path: path.to_owned(), data });
@@ -502,6 +558,19 @@ fn examine(path: &str, bundle: Option<&str>, data: Bytes, found: &mut Vec<Found>
         found.push(Found::Resource { name: name.to_owned(), data });
     }
     Ok(())
+}
+
+/// Looks at the files of an archive.
+fn examine_entries(path: &str, kind: ArchiveKind, entries: Vec<ArchiveEntry>, found: &mut Vec<Found>) {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    // `data.unity3d` holds the files of the game itself.
+    let bundle = if name == "data.unity3d" || kind == ArchiveKind::WebData { None } else { Some(path) };
+    for entry in entries {
+        let entry_path = if bundle.is_some() { format!("{path}/{}", entry.path) } else { entry.path };
+        if let Err(error) = examine(&entry_path, bundle, entry.data, found) {
+            found.push(Found::Problem(error.within(&entry_path).to_string()));
+        }
+    }
 }
 
 /// Sorts `level2` before `level10`.

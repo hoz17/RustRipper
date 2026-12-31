@@ -3,6 +3,7 @@
 use bytes::Bytes;
 use rayon::prelude::*;
 
+use crate::china::{Decryptor, Lock};
 use crate::{Error, Reader, Result, bail};
 
 /// A file in an archive.
@@ -46,7 +47,7 @@ impl ArchiveKind {
 /// The files of an archive. A compressed file has one entry without a path.
 pub fn read_archive(kind: ArchiveKind, data: &Bytes) -> Result<Vec<ArchiveEntry>> {
     match kind {
-        ArchiveKind::FileSystem => read_file_system(data),
+        ArchiveKind::FileSystem => read_file_system(data, |_| None),
         ArchiveKind::Old => read_old(data),
         ArchiveKind::WebData => read_web_data(data),
         ArchiveKind::GZip => {
@@ -103,10 +104,28 @@ fn decompress_lzma(compressed: &[u8], output: &mut [u8]) -> Result<usize> {
 struct Block {
     size: usize,
     compressed_size: usize,
-    method: u32,
+    flags: u32,
 }
 
-fn read_file_system(data: &Bytes) -> Result<Vec<ArchiveEntry>> {
+/// The lowest bits of flags are the method of compression.
+const METHOD: u32 = 0x3F;
+/// The Chinese version of Unity has encrypted the block.
+const IS_ENCRYPTED: u32 = 0x100;
+
+/// Decrypts a block if necessary, and decompresses it.
+fn unpack(flags: u32, compressed: &[u8], output: &mut [u8], decryptor: Option<&Decryptor>, number: usize) -> Result<()> {
+    match decryptor {
+        Some(decryptor) if flags & IS_ENCRYPTED != 0 && flags & METHOD != 0 => {
+            let mut decrypted = compressed.to_vec();
+            decryptor.decrypt(&mut decrypted, number);
+            decompress(flags & METHOD, &decrypted, output)
+        }
+        _ => decompress(flags & METHOD, compressed, output),
+    }
+}
+
+/// Reads a bundle. `open` gets the header of bundles which the Chinese version of Unity may have encrypted.
+pub(crate) fn read_file_system(data: &Bytes, open: impl FnOnce(&Lock) -> Option<Decryptor>) -> Result<Vec<ArchiveEntry>> {
     let mut reader = Reader::big(data);
     reader.string_zero()?;
     let version = reader.u32()?;
@@ -115,7 +134,20 @@ fn read_file_system(data: &Bytes) -> Result<Vec<ArchiveEntry>> {
     let file_size = reader.u64()? as usize;
     let compressed_size = reader.u32()? as usize;
     let size = reader.u32()? as usize;
-    let flags = reader.u32()?;
+    let mut flags = reader.u32()?;
+    let mut decryptor = None;
+    // Old versions use the flag for encryption which later means that there are unused bytes. Only the right key shows the difference.
+    let is_surely_encrypted = flags & 0x1400 != 0;
+    if is_surely_encrypted || flags & 0x200 != 0 {
+        let start = reader.position();
+        decryptor = Lock::read(&mut reader).ok().and_then(|lock| open(&lock));
+        match decryptor {
+            Some(_) if !is_surely_encrypted => flags &= !0x200,
+            Some(_) => {}
+            None if is_surely_encrypted => bail!("the bundle was encrypted by the Chinese version of Unity, and the key is not known"),
+            None => reader.seek(start)?,
+        }
+    }
     if version >= 7 {
         reader.align(16)?;
     }
@@ -128,7 +160,7 @@ fn read_file_system(data: &Bytes) -> Result<Vec<ArchiveEntry>> {
         bail!("invalid size of the list of files. The bundle may be encrypted");
     }
     let mut info = vec![0; size];
-    decompress(flags & 0x3F, compressed, &mut info).map_err(|e| e.within("list of files"))?;
+    unpack(flags, compressed, &mut info, decryptor.as_ref(), 0).map_err(|e| e.within("list of files"))?;
     if flags & 0x80 != 0 {
         reader.seek(header_end)?;
     }
@@ -141,9 +173,9 @@ fn read_file_system(data: &Bytes) -> Result<Vec<ArchiveEntry>> {
     info.bytes(16)?; // hash
     let mut blocks = Vec::new();
     for _ in 0..info.count(10)? {
-        blocks.push(Block { size: info.u32()? as usize, compressed_size: info.u32()? as usize, method: u32::from(info.u16()?) & 0x3F });
+        blocks.push(Block { size: info.u32()? as usize, compressed_size: info.u32()? as usize, flags: info.u16()?.into() });
     }
-    let content = decompress_blocks(data, data_start, &blocks)?;
+    let content = decompress_blocks(data, data_start, &blocks, decryptor.as_ref())?;
     let mut entries = Vec::new();
     for _ in 0..info.count(21)? {
         let offset = info.u64()? as usize;
@@ -158,12 +190,12 @@ fn read_file_system(data: &Bytes) -> Result<Vec<ArchiveEntry>> {
     Ok(entries)
 }
 
-fn decompress_blocks(data: &Bytes, start: usize, blocks: &[Block]) -> Result<Bytes> {
+fn decompress_blocks(data: &Bytes, start: usize, blocks: &[Block], decryptor: Option<&Decryptor>) -> Result<Bytes> {
     let compressed_size: usize = blocks.iter().map(|b| b.compressed_size).sum();
     if start.saturating_add(compressed_size) > data.len() {
         bail!("the bundle ends after {} of {} bytes", data.len(), start.saturating_add(compressed_size));
     }
-    if blocks.iter().all(|b| b.method == 0) {
+    if blocks.iter().all(|b| b.flags & METHOD == 0) {
         return Ok(data.slice(start..start + compressed_size));
     }
     let size = blocks.iter().map(|b| b.size).sum();
@@ -174,10 +206,11 @@ fn decompress_blocks(data: &Bytes, start: usize, blocks: &[Block]) -> Result<Byt
     for block in blocks {
         let (output, next) = rest.split_at_mut(block.size);
         rest = next;
-        parts.push((block.method, &data[position..position + block.compressed_size], output));
+        parts.push((block.flags, &data[position..position + block.compressed_size], output));
         position += block.compressed_size;
     }
-    parts.into_par_iter().try_for_each(|(method, compressed, output)| decompress(method, compressed, output))?;
+    let unpack = |(number, (flags, compressed, output))| unpack(flags, compressed, output, decryptor, number);
+    parts.into_par_iter().enumerate().try_for_each(unpack)?;
     Ok(content.into())
 }
 
@@ -246,26 +279,29 @@ fn read_web_data(data: &Bytes) -> Result<Vec<ArchiveEntry>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    /// A bundle with two files in two LZ4 blocks.
-    fn sample(flags: u32) -> Bytes {
-        let content: Vec<u8> = (0..100u8).chain([7; 100]).collect();
-        let blocks: Vec<Vec<u8>> = content.chunks(120).map(lz4_flex::block::compress).collect();
+    /// A bundle with files in LZ4 blocks.
+    pub(crate) fn pack(files: &[(&str, &[u8])], block_size: usize, flags: u32) -> Vec<u8> {
+        let content: Vec<u8> = files.iter().flat_map(|(_, data)| data.iter().copied()).collect();
+        let blocks: Vec<Vec<u8>> = content.chunks(block_size).map(lz4_flex::block::compress).collect();
         let mut info = vec![0; 16];
-        info.extend(2u32.to_be_bytes());
-        for (block, original) in blocks.iter().zip(content.chunks(120)) {
+        info.extend((blocks.len() as u32).to_be_bytes());
+        for (block, original) in blocks.iter().zip(content.chunks(block_size)) {
             info.extend((original.len() as u32).to_be_bytes());
             info.extend((block.len() as u32).to_be_bytes());
             info.extend(3u16.to_be_bytes());
         }
-        info.extend(2u32.to_be_bytes());
-        for (offset, size, path) in [(0u64, 100u64, "first\0"), (100, 100, "second\0")] {
-            info.extend(offset.to_be_bytes());
-            info.extend(size.to_be_bytes());
+        info.extend((files.len() as u32).to_be_bytes());
+        let mut offset = 0;
+        for (path, data) in files {
+            info.extend((offset as u64).to_be_bytes());
+            info.extend((data.len() as u64).to_be_bytes());
             info.extend(4u32.to_be_bytes());
             info.extend(path.as_bytes());
+            info.push(0);
+            offset += data.len();
         }
         let compressed = lz4_flex::block::compress(&info);
         let mut file = b"UnityFS\0\0\0\0\x085.x.x\x002022.3.1f1\0".to_vec();
@@ -287,7 +323,12 @@ mod tests {
         }
         let size = file.len() as u64;
         file[size_position..size_position + 8].copy_from_slice(&size.to_be_bytes());
-        file.into()
+        file
+    }
+
+    fn sample(flags: u32) -> Bytes {
+        let first: Vec<u8> = (0..100).collect();
+        pack(&[("first", &first), ("second", &[7; 100])], 120, flags).into()
     }
 
     #[test]

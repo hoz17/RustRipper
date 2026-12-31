@@ -1,12 +1,13 @@
 # Status
 
-State of 2026-12-29, version 0.1.1. Change this file together with the code.
+State of 2026-12-31, after version 0.1.1. Change this file together with the code.
 
 ## What works
 
 | Part | State |
 |---|---|
 | Game folders, APK, XAPK, OBB, IPA, asset bundles | Works |
+| Encrypted asset bundles | Usual methods, if the key can be found or is given. See [below](#encrypted-asset-bundles) |
 | Textures, sprites, sounds, videos, fonts, texts | Works |
 | Meshes, prefabs, scenes, materials, other assets | Works |
 | Scripts of Mono games | Works |
@@ -79,6 +80,14 @@ Two more games were tried, in which tools have hidden the names of methods and f
 
 Unity 2021.3 (IL2CPP, x64) was only tried for reading assets and declarations. Programs for iOS can be opened according to the format, but were not tested with a real game.
 
+### Encrypted asset bundles
+
+One published game with YooAsset was tried, Unity 6000.3. All of its 503 bundles are encrypted with XOR and their names, and all of them are opened, with 4 438 assets.
+
+For the other methods, there was no game to try. Instead, the bundles of this game were encrypted again by a script in Python with other libraries: with data in front, XOR (one byte, 24 and 32 bytes, names), an addition, AES-ECB, AES-CBC, AES-CTR, and the old and new form of the Chinese version of Unity. The exported 13 204 files are the same each time. The encryption for the Chinese version was written for this test, and UnityPy decrypts it too. Real bundles of that version were not tried.
+
+If only the first part of the files is encrypted, the place where this ends is found by trying. In files which can hardly be compressed, a wrong place is not noticed, so the place which fits most files of the game is used for all of them. A single bundle without others can therefore have some wrong bytes in an image or a sound.
+
 ### Animations
 
 The editor of Unity 6 loaded all 37 clips and 13 controllers of Trash Dash. For 8 clips, the source of the game has a file of its own. All of their curves are there, and the values differ by at most 0.00003. All controllers have the same layers, parameters, states, transitions and numbers of conditions.
@@ -109,6 +118,11 @@ Two things are not the same: curves for a position, a rotation or a scale always
 **Export**
 
 - Lighting data and materials which come with Unity are not always connected to the ones of the editor.
+
+**Encrypted games**
+
+- Repeated keys which are longer than about 35 bytes are only found if they are a name or a text in the game.
+- Encrypted serialized files outside of bundles and encrypted `global-metadata.dat` files are not supported.
 
 ## User interfaces
 
